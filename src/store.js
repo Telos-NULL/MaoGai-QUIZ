@@ -17,7 +17,8 @@ export const rows = computed(() => records(data.value)),
   counts = computed(() => stats(rows.value));
 export const plain = (x) => JSON.parse(JSON.stringify(x));
 export const prefs = ref({
-  dark: false,
+  themeMode: "system",
+  themeAnimation: true,
   font: 18,
   auto: false,
   random: false,
@@ -36,10 +37,20 @@ const failure = () =>
 const slot = (p) => "binding-v2:" + p;
 // Whitelist persisted preferences. Credentials and runtime fields never reach state.
 function snapshot() {
-  const { dark, font, auto, random, goal, guide, activeProvider, providers } =
-    prefs.value;
+  const {
+    themeMode,
+    themeAnimation,
+    font,
+    auto,
+    random,
+    goal,
+    guide,
+    activeProvider,
+    providers,
+  } = prefs.value;
   const safe = {
-    dark,
+    themeMode,
+    themeAnimation,
     font,
     auto,
     random,
@@ -153,7 +164,19 @@ export async function load() {
     const local = await d.get("kv", "state");
     if (local) {
       data.value = validate(local.data);
-      Object.assign(prefs.value, migrate(local.prefs));
+      const { dark, themeMode, themeAnimation, ...saved } = migrate(
+        local.prefs,
+      );
+      Object.assign(prefs.value, saved, {
+        themeMode: ["light", "dark", "system"].includes(themeMode)
+          ? themeMode
+          : typeof dark === "boolean"
+            ? dark
+              ? "dark"
+              : "light"
+            : "system",
+        themeAnimation: themeAnimation !== false,
+      });
       await migrateCredentials(d);
     }
     watch(

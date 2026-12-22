@@ -31,7 +31,6 @@ import {
   Star,
   Flag,
   Sun,
-  Moon,
   CircleHelp,
   Check,
 } from "@lucide/vue";
@@ -553,9 +552,10 @@ onUnmounted(() => {
   clearInterval(interval);
   window.removeEventListener("keydown", key);
 });
-watch(
-  () => prefs.value.dark,
-  (d) => document.documentElement.classList.toggle("dark", d),
+import { themes, useTheme } from "./theme";
+const { dark, hint, chooseTheme, cycleTheme } = useTheme();
+const themeLabel = computed(
+  () => themes.find((t) => t.id === prefs.value.themeMode).label,
 );
 const exams = computed(() => sessions.value.filter((s) => s.done && s.exam));
 const recent = computed(() =>
@@ -591,8 +591,20 @@ const recent = computed(() =>
         </nav>
         <div class="flex end">
           <button title="使用教程" @click="showGuide"><CircleHelp /></button
-          ><button title="切换主题" @click="prefs.dark = !prefs.dark">
-            <Sun v-if="prefs.dark" /><Moon v-else /></button
+          ><button
+            title="切换主题"
+            :aria-label="'切换主题，当前' + themeLabel"
+            class="theme-cycle"
+            :class="{ motion: prefs.themeAnimation }"
+            @click="cycleTheme"
+          >
+            <component
+              v-for="theme in themes"
+              :key="theme.id"
+              :is="theme.icon"
+              :class="{ shown: prefs.themeMode === theme.id }"
+              aria-hidden="true"
+            /></button
           ><button
             @click="syncNow"
             :title="syncing ? '停止同步 · ' + phase : '智能同步 · ' + syncState"
@@ -1158,7 +1170,22 @@ const recent = computed(() =>
             ><input type="checkbox" v-model="prefs.auto" />
             答对后自动下一题</label
           >
-          <label><input type="checkbox" v-model="prefs.dark" /> 深色模式</label>
+          <h3>外观设置</h3>
+          <div class="theme-modes" role="group" aria-label="主题模式">
+            <button
+              v-for="theme in themes"
+              :key="theme.id"
+              :aria-pressed="theme.id === prefs.themeMode"
+              @click="chooseTheme(theme.id, $event)"
+            >
+              <component :is="theme.icon" />{{ theme.label }}
+            </button>
+          </div>
+          <small>当前外观 · {{ dark ? "深色" : "浅色" }}</small>
+          <label
+            ><input type="checkbox" v-model="prefs.themeAnimation" />
+            主题切换动画</label
+          >
           <div class="flex">
             <button @click="showGuide">使用教程</button
             ><button class="primary" @click="go('同步')">云端同步与备份</button>
@@ -1242,5 +1269,13 @@ const recent = computed(() =>
       </section>
     </div>
   </template>
+  <div
+    class="theme-hint"
+    :key="hint"
+    aria-live="polite"
+    :class="{ motion: prefs.themeAnimation }"
+  >
+    {{ hint }}
+  </div>
   <div v-if="message" role="alert" class="toast">{{ message }}</div>
 </template>

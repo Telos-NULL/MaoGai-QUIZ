@@ -52,14 +52,14 @@ button {
   padding: 10px 16px;
   gap: 8px;
   border-radius: 12px;
-  transition: 0.16s;
+  transition: transform 160ms ease-out;
 }
 button.selected {
   color: var(--green);
   background: var(--tint);
 }
 button:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 button.primary {
   background: #146b59;
@@ -793,8 +793,7 @@ summary,
 button:enabled:active,
 summary:active,
 .brand:active {
-  filter: brightness(0.9);
-  transition-duration: 60ms;
+  transition-duration: 80ms;
 }
 @media (hover: hover) and (pointer: fine) {
   button:where(:hover):not(.primary, .orange, .destructive) {
@@ -983,6 +982,129 @@ body {
   from {
     transform: translateY(36px);
     opacity: 0;
+  }
+}
+
+.theme-cycle {
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+}
+.theme-cycle svg {
+  grid-area: 1/1;
+  opacity: 0;
+  transform: rotate(-60deg) scale(0.6);
+}
+.theme-cycle.motion svg {
+  transition:
+    opacity 0.22s ease,
+    transform 0.3s ease-out;
+}
+.theme-cycle .shown {
+  opacity: 1;
+  transform: none;
+}
+.theme-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.3fr;
+  background: var(--bg);
+  border-radius: 14px;
+  padding: 4px;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+.theme-modes button {
+  padding: 10px 2px;
+  gap: 5px;
+  font-size: 14px;
+  min-width: 0;
+}
+.theme-modes button[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--green);
+  box-shadow: 0 1px 5px #061e1c24;
+}
+@media (max-width: 390px) {
+  .theme-modes button {
+    flex-direction: column;
+  }
+}
+.theme-hint {
+  position: fixed;
+  top: calc(80px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 22;
+  background: var(--text);
+  color: var(--paper);
+  padding: 7px 16px;
+  border-radius: 20px;
+  font-size: 14px;
+}
+.theme-hint:empty {
+  opacity: 0;
+}
+.theme-hint.motion:not(:empty) {
+  animation: hint-in 1.2s ease both;
+}
+@keyframes hint-in {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  12%,
+  84% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme-fx="fallback"],
+  :root[data-theme-fx="fallback"] * {
+    transition:
+      color 0.2s ease,
+      background-color 0.2s ease,
+      border-color 0.2s ease,
+      fill 0.2s ease,
+      stroke 0.2s ease;
+  }
+  :root[data-theme-fx]::view-transition {
+    pointer-events: none;
+  }
+  :root[data-theme-fx]::view-transition-group(root) {
+    animation: none;
+  }
+  :root[data-theme-fx]::view-transition-old(root),
+  :root[data-theme-fx]::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  :root[data-theme-fx="expand"]::view-transition-new(root) {
+    animation: reveal-theme 0.4s ease-out both;
+  }
+  :root[data-theme-fx="shrink"]::view-transition-old(root) {
+    z-index: 1;
+    animation: reveal-theme 0.4s ease-in reverse both;
+  }
+  :root[data-theme-fx="fade"]::view-transition-new(root) {
+    animation: theme-fade 0.25s ease both;
+  }
+}
+@keyframes reveal-theme {
+  from {
+    clip-path: circle(0px at var(--theme-origin));
+  }
+  to {
+    clip-path: circle(var(--theme-circle));
+  }
+}
+@keyframes theme-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 @media (prefers-reduced-motion: reduce) {

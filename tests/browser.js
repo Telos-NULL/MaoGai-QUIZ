@@ -400,6 +400,9 @@ try {
       req = kv.get("state");
     req.onsuccess = () => {
       const local = req.result;
+      delete local.prefs.themeMode;
+      delete local.prefs.themeAnimation;
+      local.prefs.dark = true;
       Object.assign(local.prefs.providers.github, {
         repo: "user/data",
         branch: "main",
@@ -419,6 +422,12 @@ try {
     db.close();
   }, legacy);
   await p.reload();
+  await expect(p.locator(".theme-cycle")).toHaveAccessibleName(
+    "切换主题，当前深色",
+  );
+  expect(
+    await p.evaluate(() => localStorage.getItem("MaoGai-QUIZ:theme")),
+  ).toBe("dark");
   await click("解锁同步");
   await see("首次解锁后将迁移旧版凭据");
   expect((await stored()).json).not.toMatch(
@@ -445,6 +454,7 @@ try {
     viewport: { width: 360, height: 740 },
     isMobile: true,
     hasTouch: true,
+    serviceWorkers: "block",
     reducedMotion: "reduce",
   });
   phone.setDefaultTimeout(4000);
@@ -453,7 +463,15 @@ try {
   const tap = (name) =>
     phone.getByRole("button", { name, exact: true }).first().tap();
   await tap("跳过");
-  await phone.locator('[title="切换主题"]').tap();
+  const cycle = phone.locator('[title="切换主题"]');
+  await expect(cycle).toHaveAccessibleName("切换主题，当前跟随系统");
+  await cycle.tap();
+  await expect(cycle).toHaveAccessibleName("切换主题，当前浅色");
+  await cycle.tap();
+  await expect(phone.locator("html")).not.toHaveAttribute(
+    "data-theme-fx",
+    /.+/,
+  );
   await expect(phone.locator("html")).toHaveClass(/dark/);
   await tap("题库");
   await tap("题库");
@@ -484,6 +502,68 @@ try {
   ).toBeTruthy();
   await phone.goBack();
   await expect(phone.locator(".hero")).toBeVisible();
+  await phone.reload();
+  await expect(cycle).toHaveAccessibleName("切换主题，当前深色");
+  await tap("我的");
+  await tap("跟随系统");
+  await phone.emulateMedia({ colorScheme: "dark" });
+  await expect(phone.locator("html")).toHaveClass(/dark/);
+  await phone.emulateMedia({ colorScheme: "light" });
+  await expect(phone.locator("html")).not.toHaveClass(/dark/);
+  await tap("深色");
+  await phone.getByLabel("主题切换动画").uncheck();
+  await phone.emulateMedia({ reducedMotion: "no-preference" });
+  await tap("浅色");
+  await expect(phone.locator("html")).not.toHaveAttribute(
+    "data-theme-fx",
+    /.+/,
+  );
+  await phone.reload();
+  await tap("我的");
+  await expect(phone.getByLabel("主题切换动画")).not.toBeChecked();
+  await phone.getByLabel("主题切换动画").check();
+  await tap("首页");
+  await expect(phone.locator(".hero")).toBeVisible();
+  const root = phone.locator("html");
+  const finished = () =>
+    expect(root).not.toHaveAttribute("data-theme-fx", /.+/);
+  await cycle.tap();
+  await expect(root).toHaveClass(/dark/);
+  await expect
+    .poll(() =>
+      phone.evaluate(() =>
+        document.getAnimations().map((a) => a.animationName),
+      ),
+    )
+    .toContain("reveal-theme");
+  await phone.screenshot({ path: join(tmpdir(), "mg-theme.png") });
+  await finished();
+  await cycle.tap();
+  await expect(root).not.toHaveClass(/dark/);
+  await phone.screenshot({ path: join(tmpdir(), "mg-theme-reverse.png") });
+  await finished();
+  await phone.emulateMedia({ colorScheme: "dark" });
+  await expect(root).toHaveClass(/dark/);
+  await finished();
+  await cycle.evaluate((el) => {
+    for (let i = 0; i < 7; i++) el.click();
+  });
+  await finished();
+  await expect(cycle).toHaveAccessibleName("切换主题，当前浅色");
+  await expect(root).not.toHaveClass(/dark/);
+  await phone.evaluate(() =>
+    Object.defineProperty(document, "startViewTransition", {
+      value: undefined,
+    }),
+  );
+  await cycle.tap();
+  await expect(root).toHaveClass(/dark/);
+  await finished();
+  await phone.emulateMedia({ colorScheme: "light" });
+  await phone.route("**/assets/index-*.js", (route) => route.abort());
+  await phone.reload();
+  await expect(root).toHaveCSS("background-color", "rgb(15, 29, 28)");
+  await expect(cycle).toHaveCount(0);
   await phone.close();
   expect(errors).toHaveLength(0);
   console.log("Browser checks passed", tmpdir());
