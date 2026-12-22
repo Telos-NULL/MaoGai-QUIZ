@@ -47,6 +47,11 @@ try {
   await click("历史");
   await see("模拟考试");
   await click("同步");
+  await expect(p.locator(".providers button").first()).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await p.locator(".providers button").filter({ hasText: "GitHub" }).click();
   let file = null,
     githubId = 123,
     denied = false;
@@ -136,18 +141,20 @@ try {
         json: { content: giteeFile },
       });
     }
+    if (r.url().includes("/contents?"))
+      return route.fulfill({ json: [{ name: "README.md", type: "file" }] });
     if (r.url().includes("/contents/")) {
       reads++;
       return route.fulfill({
-        status: giteeFile ? 200 : 404,
-        json: giteeFile || {},
+        status: 200,
+        json: giteeFile || [],
       });
     }
     return route.fulfill({
       json: { id: 456, private: true, default_branch: "master", size: 1 },
     });
   });
-  await p.locator(".providers button").last().click();
+  await p.locator(".providers button").filter({ hasText: "Gitee" }).click();
   const auth = p.locator("input[type=password]").first();
   await expect(auth).toHaveValue("");
   await p
@@ -175,6 +182,35 @@ try {
   await expect.poll(() => reads).toBeGreaterThan(beforeTimer);
   await expect(p.locator(".sync-settings .full")).toBeEnabled();
   expect(methods).toEqual(["POST"]);
+  const progressRoute = /gitee\.com.*\/contents\/progress\.json/;
+  let blocked;
+  const hold = (route) => {
+    blocked = route;
+  };
+  const syncButton = p.locator(".sync-settings .full");
+  await p.route(progressRoute, hold);
+  await syncButton.click();
+  await expect.poll(() => !!blocked).toBeTruthy();
+  await p.locator(".sync-settings .stop").click();
+  await expect(p.getByRole("status")).toContainText("已停止本次同步");
+  await blocked.abort().catch(() => {});
+  blocked = null;
+  await syncButton.click();
+  await expect.poll(() => !!blocked).toBeTruthy();
+  await p.locator(".providers button").filter({ hasText: "GitHub" }).click();
+  await expect(p.locator(".sync-settings .box")).toContainText(
+    "user/data / main",
+  );
+  await blocked.abort().catch(() => {});
+  await p.unroute(progressRoute);
+  await p.locator(".providers button").filter({ hasText: "Gitee" }).click();
+  await expect(syncButton).toBeEnabled();
+  await p.route(progressRoute, (route) => route.abort("failed"));
+  await syncButton.click();
+  await expect(p.getByRole("status")).toContainText("读取 progress.json");
+  await click("取消重试");
+  await expect(p.getByRole("status")).toContainText("已取消本轮重试");
+  await p.unroute(progressRoute);
   await p.setViewportSize({ width: 390, height: 844 });
   await p.screenshot({ path: join(tmpdir(), "mg-cloud.png") });
   await click("首页");
@@ -184,6 +220,16 @@ try {
   await click("题库");
   await p.getByPlaceholder("搜索题干、选项或题号，如 1-20").fill("0-22");
   await click("练习本题");
+  blocked = null;
+  await p.route(progressRoute, (route) =>
+    route.request().method() === "PUT" ? hold(route) : route.fallback(),
+  );
+  await p.locator('header button[aria-label="智能同步"]').click();
+  await expect.poll(() => !!blocked).toBeTruthy();
+  await p.locator('header button[aria-label="停止同步"]').click();
+  await see("远端写入结果待确认");
+  await blocked.abort().catch(() => {});
+  await p.unroute(progressRoute);
   blockUpload = true;
   await p.locator('header button[aria-label="智能同步"]').click();
   await expect.poll(() => !!release).toBeTruthy();
@@ -248,7 +294,7 @@ try {
   expect(snapshot.json).not.toMatch(
     /user\/data|user\/progress|github_pat_mock|gitee-mock|master/,
   );
-  await p.locator(".providers button").first().click();
+  await p.locator(".providers button").filter({ hasText: "GitHub" }).click();
   await expect(p.locator(".sync-settings .box")).toContainText(
     "user/data / main",
   );
@@ -279,7 +325,8 @@ try {
   await click("保存安全设置");
   await see("凭据保存方式已更新");
   await p.reload();
-  await click("绑定云端");
+  await click("同步设置");
+  await p.locator(".providers button").filter({ hasText: "GitHub" }).click();
   await expect(p.getByPlaceholder(/用户名\/MaoGai-Data/)).toHaveValue("");
   expect((await stored()).keys).toEqual([false]);
   await click("首页");
@@ -332,7 +379,7 @@ try {
   await p.getByPlaceholder("输入原本的本地密码").fill("old-password");
   await click("解锁并检查");
   await expect(p.locator(".sync-settings .full")).toBeEnabled();
-  await p.locator(".providers button").last().click();
+  await p.locator(".providers button").filter({ hasText: "Gitee" }).click();
   await expect(p.getByPlaceholder(/用户名\/MaoGai-Data/)).toHaveValue(
     "https://gitee.com/user/progress",
   );

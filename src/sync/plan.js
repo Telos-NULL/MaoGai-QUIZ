@@ -1,6 +1,7 @@
 import { merge, empty, records } from "../core.js";
 export function binding() {
   return {
+    uncertain: false,
     repo: "",
     branch: "",
     vault: null,
@@ -42,7 +43,11 @@ export function migrate(old = {}) {
     });
   return {
     ...rest,
-    activeProvider: activeProvider === "gitee" ? "gitee" : "github",
+    activeProvider:
+      activeProvider === "github" ||
+      (!activeProvider && (repo || vault || providers?.github?.repo))
+        ? "github"
+        : "gitee",
     providers: {
       github: { ...github, ...providers?.github },
       gitee: { ...binding(), ...providers?.gitee },

@@ -59,13 +59,16 @@ import {
   bound,
   label as providerLabel,
   busy as syncing,
+  cancelSync,
+  phase,
+  elapsed,
   state as syncState,
   unlocked,
   run,
   trigger,
 } from "./sync/engine";
 function syncNow() {
-  if (syncing.value) return;
+  if (syncing.value) return cancelSync();
   if (!unlocked.value) {
     go("同步");
     return;
@@ -468,12 +471,13 @@ const recent = computed(() =>
             <Sun v-if="prefs.dark" /><Moon v-else /></button
           ><button
             @click="syncNow"
-            :title="'智能同步 · ' + syncState"
-            :aria-label="bound ? '智能同步' : '同步'"
-            :disabled="syncing"
+            :title="syncing ? '停止同步 · ' + phase : '智能同步 · ' + syncState"
+            :aria-label="syncing ? '停止同步' : bound ? '智能同步' : '同步'"
           >
-            <RefreshCw :class="{ spinning: syncing }" />
-            <span class="wide">{{ bound ? "智能同步" : "同步" }}</span>
+            <span v-if="syncing">■</span><RefreshCw v-else />
+            <span class="wide">{{
+              syncing ? "停止同步" : bound ? "智能同步" : "同步"
+            }}</span>
           </button>
         </div>
       </div>
@@ -561,7 +565,8 @@ const recent = computed(() =>
                 ? providerLabel + " · " + syncState
                 : "进度自动保存在此浏览器"
             }}
-            <small v-if="bound"
+            <small v-if="syncing">{{ phase }} · {{ elapsed }} 秒</small
+            ><small v-else-if="bound"
               >{{
                 binding.last
                   ? "上次 " + date(binding.last).split(" ").at(-1)
@@ -573,16 +578,13 @@ const recent = computed(() =>
               }}</small
             >
           </div>
-          <button class="end primary" :disabled="syncing" @click="syncNow">
-            <RefreshCw v-if="bound" :class="{ spinning: syncing }" />{{
-              !bound
-                ? "绑定云端"
-                : !unlocked
-                  ? "解锁同步"
-                  : syncing
-                    ? "同步中"
-                    : "智能同步"
-            }}
+          <button class="end primary" @click="syncNow">
+            <span v-if="syncing">■ 停止同步</span
+            ><template v-else
+              ><RefreshCw v-if="bound" />{{
+                !bound ? "绑定云端" : !unlocked ? "解锁同步" : "智能同步"
+              }}</template
+            >
           </button>
           <button title="同步设置" aria-label="同步设置" @click="go('同步')">
             <Settings2 />
@@ -1052,12 +1054,13 @@ const recent = computed(() =>
           ><Cloud class="big" />
           <h2>多设备自动同步</h2>
           <p>
-            可选绑定自己的私有数据仓库。个人设备可选择「记住此设备」，下次打开自动解锁。默认每
+            推荐使用 Gitee
+            仓库级私人令牌，仅授权个人数据仓库。个人设备可选择「记住此设备」，下次打开自动解锁。默认每
             5 分钟自动合并进度，离开前也可以点首页的「智能同步」。
           </p>
           <div class="flex">
-            <button @click="setupCloud('github')">GitHub</button
-            ><button @click="setupCloud('gitee')">Gitee</button>
+            <button @click="setupCloud('gitee')">Gitee · 推荐</button>
+            <button @click="setupCloud('github')">GitHub</button>
           </div>
           <p>更换设备时绑定同一个仓库。不绑定也可以在本机刷题。</p></template
         >

@@ -1,5 +1,5 @@
 import { validate } from "../core.js";
-export const names = { github: "GitHub", gitee: "Gitee" };
+export const names = { gitee: "Gitee", github: "GitHub" };
 export function detect(input) {
   return input
     .trim()
@@ -30,12 +30,12 @@ export function repoUrl(platform, input) {
     ? "https://" + platform + ".com/" + repoPath(platform, input)
     : "";
 }
-export function client(platform, input, token, branch = "") {
+export function client(platform, input, token, branch = "", task = {}) {
   const gitee = platform === "gitee";
   const repo = repoPath(platform, input);
   if (!token.trim()) throw Error("请填写对应平台的访问令牌");
   if (gitee && /^(gh[pousr]_|github_pat_)/.test(token.trim()))
-    throw Error("请使用 Gitee 私人令牌");
+    throw Error("请使用 Gitee 仓库级私人令牌");
   if (!gitee && /^(gh[pousr]_|[0-9a-f]{40}$)/i.test(token.trim()))
     throw Error("请使用 GitHub 细粒度令牌，仅授权数据仓库");
   if (!gitee && !/^github_pat_[a-zA-Z0-9_]+$/.test(token.trim()))
@@ -48,12 +48,33 @@ export function client(platform, input, token, branch = "") {
     repo;
   const path = "/contents/progress.json";
   async function request(suffix = "", method = "GET", body, raw = false) {
+    task.signal?.throwIfAborted();
+    const writing = method !== "GET";
+    const step = writing
+      ? "上传 progress.json"
+      : !suffix
+        ? "验证私有仓库"
+        : suffix.startsWith("/branches")
+          ? "检查分支"
+          : suffix.startsWith("/commits")
+            ? "读取提交历史"
+            : suffix.startsWith("/contents?")
+              ? "核对仓库根目录"
+              : "读取 progress.json";
+    const timeout = AbortSignal.timeout(
+      writing
+        ? 30000
+        : !suffix || suffix.startsWith("/branches")
+          ? 10000
+          : 15000,
+    );
+    task.report?.(step, method);
     const res = await fetch(base + suffix, {
       method,
       redirect: "error",
       credentials: "omit",
       cache: "no-store",
-      signal: AbortSignal.timeout(25000),
+      signal: task.signal ? AbortSignal.any([task.signal, timeout]) : timeout,
       headers: {
         Authorization: "Bearer " + token.trim(),
         Accept: raw
@@ -79,7 +100,9 @@ export function client(platform, input, token, branch = "") {
         ),
         { status: res.status },
       );
-    return res.json();
+    const response = await res.json();
+    task.signal?.throwIfAborted();
+    return response;
   }
   function emptyRepository() {
     return Error(
@@ -151,7 +174,24 @@ export function client(platform, input, token, branch = "") {
       if (e.status === 404 && ref === branch) return null;
       throw e;
     }
-    if (!f.sha || typeof f.sha !== "string") throw Error("远端文件缺少版本号");
+    if (Array.isArray(f)) {
+      if (f.length || !gitee)
+        throw Error("progress.json 返回目录列表，请检查同名目录");
+      if (ref !== branch) throw Error("所选历史版本中没有进度文件");
+      // Gitee can return 200 [] for a missing file. Never infer absence from an ambiguous listing.
+      const root = await request("/contents?ref=" + encodeURIComponent(ref));
+      if (!Array.isArray(root) || !root.length || root.some((x) => !x?.name))
+        throw Error("无法确认远端文件状态，已停止写入");
+      const entry = root.find((x) => x.name === "progress.json");
+      if (entry)
+        throw Error(
+          entry.type === "dir"
+            ? "progress.json 是目录，请检查仓库"
+            : "远端已有 progress.json 但未返回内容，已停止写入",
+        );
+      return null;
+    }
+    if (!f?.sha || typeof f.sha !== "string") throw Error("远端文件缺少版本号");
     if (!/^[a-z0-9_-]+$/i.test(f.sha)) throw Error("远端文件版本无效");
     let content = f.content;
     if (!content && gitee)

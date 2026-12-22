@@ -49,6 +49,7 @@ function snapshot() {
   };
   for (const p of ["github", "gitee"]) {
     const {
+      uncertain,
       log,
       sha,
       dirty,
@@ -63,6 +64,7 @@ function snapshot() {
       exam,
     } = providers[p];
     safe.providers[p] = {
+      uncertain,
       log,
       sha,
       dirty,
@@ -99,6 +101,9 @@ async function migrateCredentials(d) {
       vault: null,
     });
   }
+  const { github, gitee } = prefs.value.providers;
+  if (!github.mode || !gitee.mode)
+    prefs.value.activeProvider = github.mode ? "github" : "gitee";
   const tx = d.transaction("kv", "readwrite");
   for (const [key, record] of updates) tx.store.put(record, key);
   tx.store.put(snapshot(), "state");
@@ -108,15 +113,38 @@ export async function readCredential(provider, password) {
   const d = await db;
   return unprotect(provider, await d.get("kv", slot(provider)), password);
 }
-export async function saveCredential(provider, payload, mode, password) {
+export async function saveCredential(
+  provider,
+  payload,
+  mode,
+  password,
+  signal,
+) {
   const d = await db;
-  if (mode === "session" || !mode) await d.delete("kv", slot(provider));
-  else
-    await d.put(
-      "kv",
-      await protect(provider, payload, mode, password),
-      slot(provider),
-    );
+  const value =
+    mode && mode !== "session"
+      ? await protect(provider, payload, mode, password)
+      : null;
+  signal?.throwIfAborted();
+  const tx = d.transaction("kv", "readwrite");
+  const abort = () => {
+    try {
+      tx.abort();
+    } catch {
+      /* Already committed */
+    }
+  };
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    await Promise.all([
+      value
+        ? tx.store.put(value, slot(provider))
+        : tx.store.delete(slot(provider)),
+      tx.done,
+    ]);
+  } finally {
+    signal?.removeEventListener("abort", abort);
+  }
 }
 export async function load() {
   try {
@@ -147,11 +175,13 @@ export async function load() {
   }
 }
 export const pinned = ref(null);
-export async function replace(incoming, join) {
+export async function replace(incoming, join, signal) {
   const d = await db;
   const before = plain(data.value);
   validate(incoming);
+  signal?.throwIfAborted();
   await d.put("kv", before, "previous");
+  signal?.throwIfAborted();
   if (!join) {
     if (fingerprint(data.value) !== fingerprint(before))
       throw Error("本地进度已更新，请重新确认覆盖");

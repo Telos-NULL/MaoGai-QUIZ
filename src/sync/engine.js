@@ -37,32 +37,86 @@ export const state = computed(() =>
           ? "离线模式"
           : paused.value
             ? "需要处理"
-            : attempt.value
-              ? "等待重试"
-              : config.value.dirty
-                ? "待同步"
-                : remote.value?.sha !== config.value.sha && remote.value
-                  ? "远程有更新"
-                  : config.value.last
-                    ? "已同步"
-                    : "待检查",
+            : config.value.uncertain
+              ? "写入待确认"
+              : attempt.value
+                ? "等待重试"
+                : config.value.dirty
+                  ? "待同步"
+                  : remote.value?.sha !== config.value.sha && remote.value
+                    ? "远程有更新"
+                    : config.value.last
+                      ? "已同步"
+                      : "待检查",
 );
 const attempt = ref(0);
-let timer, pending;
+let timer, pending, currentTask, clock;
+export const phase = ref(""),
+  elapsed = ref(0),
+  retrySeconds = ref(0);
+export const retrying = computed(
+  () => !!attempt.value && !!next.value && !busy.value,
+);
+function refreshClock() {
+  clearInterval(clock);
+  const update = () => {
+    elapsed.value = currentTask
+      ? Math.floor((Date.now() - currentTask.started) / 1000)
+      : 0;
+    retrySeconds.value = Math.max(
+      0,
+      Math.ceil((next.value - Date.now()) / 1000),
+    );
+  };
+  update();
+  if (currentTask || retrying.value) clock = setInterval(update, 1000);
+}
+export function cancelSync(switching = false) {
+  const job = currentTask;
+  if (!job && !retrying.value) return;
+  currentTask = null;
+  job?.controller.abort();
+  stop();
+  pending = null;
+  attempt.value = 0;
+  busy.value = false;
+  const uncertain = job?.writing;
+  if (uncertain) config.value.uncertain = true;
+  const text = uncertain
+    ? "已停止同步，远端写入结果待确认，下次同步会重新读取"
+    : job
+      ? "已停止本次同步"
+      : "已取消本轮重试";
+  status.value = text;
+  if (config.value.repo) log(text);
+  if (uncertain || !switching) notify(text);
+  if (!switching) schedule();
+  refreshClock();
+}
+
 function stop() {
   clearTimeout(timer);
   next.value = 0;
+  refreshClock();
 }
 function schedule(delay) {
   stop();
   const b = config.value;
-  if (!b.repo || !b.auto || !online.value || !secret.value || paused.value)
+  if (
+    busy.value ||
+    !b.repo ||
+    !b.auto ||
+    !online.value ||
+    !secret.value ||
+    paused.value
+  )
     return;
   const ms =
     delay ??
     Math.max(1, Math.min(1440, Math.floor(Number(b.minutes) || 5))) * 60000;
   next.value = Date.now() + ms;
   timer = setTimeout(() => trigger("定时"), ms);
+  refreshClock();
 }
 export function lock() {
   stop();
@@ -99,6 +153,7 @@ export async function restoreCredential(password = "") {
   const b = config.value;
   if (!b.mode || b.mode === "session") return;
   const saved = await readCredential(platform.value, password);
+  if (b !== config.value) return;
   const { repo, branch, repositoryId, token } = saved;
   Object.assign(b, { repo, branch, repositoryId });
   if (!token) return;
@@ -106,6 +161,7 @@ export async function restoreCredential(password = "") {
     const ok = await run("绑定", {
       form: { repo, branch, token, mode: "password", password },
     });
+    if (b !== config.value) return;
     if (!ok && b.mode === "legacy" && !status.value.includes("令牌无效")) {
       b.repo = b.branch = "";
       throw Error(status.value || "请联网后再次解锁旧版凭据");
@@ -149,7 +205,14 @@ export function startScheduler() {
   document.addEventListener("visibilitychange", visible);
   const unwatch = watch(
     () => [config.value.auto, config.value.minutes],
-    () => schedule(),
+    () => {
+      if (!config.value.auto) {
+        attempt.value = 0;
+        pending = null;
+        if (currentTask?.reason) cancelSync();
+      }
+      schedule();
+    },
   );
   return () => {
     stop();
@@ -166,15 +229,19 @@ function log(text) {
     ...b.log,
   ].slice(0, 50);
 }
-async function operation(mode, { reason, form, overwrite, refId }) {
+async function operation(mode, { reason, form, overwrite, refId }, job) {
+  const { signal, report } = job;
+  signal.throwIfAborted();
   const b = config.value;
   const api = client(
     platform.value,
     form?.repo ?? b.repo,
     form?.token ?? secret.value,
     form?.branch ?? b.branch,
+    job,
   );
   const info = await api.check(mode === "测试");
+  signal.throwIfAborted();
   if (
     b.repositoryId &&
     b.repositoryId !== info.repositoryId &&
@@ -188,16 +255,28 @@ async function operation(mode, { reason, form, overwrite, refId }) {
       : "连接成功，未识别到默认分支，请手动选择";
     if (form.branch && !info.branches.includes(form.branch))
       status.value += "。原分支不存在，请确认新选择";
+    if (info.branch) {
+      const progress = await api.read(info.branch);
+      signal.throwIfAborted();
+      status.value += progress
+        ? "，进度文件校验通过"
+        : b.sha && b.repo === info.repo && b.branch === info.branch
+          ? "，原进度文件已消失，请检查仓库"
+          : "，尚无进度文件，有学习数据时将自动创建";
+    }
     return info;
   }
   if (mode === "历史") {
-    versions.value = await api.history();
+    const entries = await api.history();
+    signal.throwIfAborted();
+    versions.value = entries;
     status.value = versions.value.length
       ? "选择要恢复的版本"
       : "还没有历史版本";
     return;
   }
   const current = await api.read(refId);
+  signal.throwIfAborted();
   if (mode === "恢复") {
     if (
       !current ||
@@ -206,7 +285,8 @@ async function operation(mode, { reason, form, overwrite, refId }) {
       )
     )
       return;
-    await replace(current.data, false);
+    await replace(current.data, false, signal);
+    signal.throwIfAborted();
     b.auto = false;
     status.value = "本地已恢复，自动同步已关闭。可手动覆盖推送以发布此版本。";
     log("恢复历史版本");
@@ -226,10 +306,18 @@ async function operation(mode, { reason, form, overwrite, refId }) {
       { ...info, token: form.token.trim() },
       form.mode,
       form.password,
+      signal,
     );
+    signal.throwIfAborted();
     Object.assign(b, info, { mode: form.mode });
     if (changed) {
-      Object.assign(b, { last: 0, checked: 0, sha: "", log: [] });
+      Object.assign(b, {
+        last: 0,
+        checked: 0,
+        sha: "",
+        log: [],
+        uncertain: false,
+      });
       versions.value = [];
     }
     secret.value = form.token.trim();
@@ -272,6 +360,7 @@ async function operation(mode, { reason, form, overwrite, refId }) {
     )
       return;
   }
+  report("合并学习记录");
   const local = plain(data.value);
   const cloud = current?.data || empty();
   const result = plan(local, current, smart ? b.sha : "");
@@ -283,10 +372,17 @@ async function operation(mode, { reason, form, overwrite, refId }) {
   let sha = current?.sha || "";
   if (upload) {
     sha = await api.write(target, current?.sha);
+    signal.throwIfAborted();
+    job.writing = false;
     remote.value = { sha, data: target };
   }
-  if (download) await replace(target, !overwrite);
+  if (download) {
+    report("保存本地进度");
+    await replace(target, !overwrite, signal);
+  }
   await nextTick();
+  signal.throwIfAborted();
+  b.uncertain = false;
   b.sha = sha;
   b.last = b.checked = Date.now();
   b.dirty = fingerprint(data.value) !== fingerprint(upload ? target : cloud);
@@ -306,30 +402,71 @@ async function operation(mode, { reason, form, overwrite, refId }) {
 }
 export async function run(mode = "智能", options = {}) {
   if (busy.value) return;
+  const controller = new AbortController();
+  const job = {
+    controller,
+    signal: controller.signal,
+    reason: options.reason,
+    started: Date.now(),
+    writing: false,
+    report(step, method = "") {
+      controller.signal.throwIfAborted();
+      phase.value = step + (method ? " · " + method : "");
+      job.writing = method === "PUT" || method === "POST";
+    },
+  };
+  currentTask = job;
+  job.report("等待同步任务");
   busy.value = true;
   stop();
   const { reason } = options;
   let delay;
   try {
-    const execute = () => operation(mode, options);
+    const execute = () => operation(mode, options, job);
     const result = navigator.locks
-      ? await navigator.locks.request("maogai-sync:" + platform.value, execute)
+      ? await navigator.locks.request(
+          "maogai-sync:" + platform.value,
+          { signal: job.signal },
+          execute,
+        )
       : await execute();
+    if (currentTask !== job) return;
     if (["智能", "推送", "拉取"].includes(mode)) {
       paused.value = false;
       attempt.value = 0;
     }
     return result;
   } catch (e) {
+    if (currentTask !== job) return;
     const transient =
       e instanceof TypeError ||
       e.name === "TimeoutError" ||
       [409, 429].includes(e.status) ||
       e.status >= 500;
-    status.value =
-      e.name === "SyntaxError" ? "远端数据格式错误，未导入" : e.message;
+    const detail =
+      e.name === "SyntaxError"
+        ? "远端数据格式错误，未导入"
+        : e.name === "TimeoutError"
+          ? "请求超时"
+          : e instanceof TypeError
+            ? "请求未完成，请检查网络、代理或跨域限制"
+            : e.message;
+    const prefix =
+      label.value +
+      " · " +
+      phase.value +
+      " · " +
+      ((Date.now() - job.started) / 1000).toFixed(1) +
+      " 秒" +
+      (e.status ? " · HTTP " + e.status : "");
+    status.value = prefix + " · " + detail;
+    if (job.writing && !e.status) {
+      config.value.uncertain = true;
+      status.value += "。远端写入结果待确认";
+    }
+
     if (!options.form && ["智能", "推送", "拉取"].includes(mode)) {
-      if (transient) {
+      if (transient && config.value.auto && secret.value) {
         delay = retryDelay(attempt.value++);
         status.value += "，稍后重试";
       } else {
@@ -339,23 +476,45 @@ export async function run(mode = "智能", options = {}) {
           const current = config.value;
           if (current.mode === "device") {
             try {
-              await saveCredential(platform.value, infoOf(current), "address");
+              await saveCredential(
+                platform.value,
+                infoOf(current),
+                "address",
+                undefined,
+                job.signal,
+              );
+              if (currentTask !== job) return;
               current.mode = "address";
             } catch {
+              if (currentTask !== job) return;
               notify("未能清除已失效的本地令牌");
             }
           }
-          status.value = "令牌已失效，请更新访问令牌。仓库和学习记录已保留。";
+          status.value =
+            prefix + " · 令牌已失效，请更新访问令牌。仓库和学习记录已保留。";
         }
       }
-      log((reason || "手动") + " · 失败 · " + (e.status || "请检查网络或绑定"));
+      log(
+        (reason || "手动") +
+          " · 失败 · " +
+          prefix +
+          " · " +
+          (e instanceof TypeError
+            ? "网络请求失败"
+            : e.name === "TimeoutError"
+              ? "超时"
+              : "请检查仓库或授权"),
+      );
     }
     if (!reason || !transient) notify(status.value);
   } finally {
-    busy.value = false;
-    const queued = pending;
-    pending = null;
-    schedule(delay);
-    if (queued && !delay) trigger(queued);
+    if (currentTask === job) {
+      currentTask = null;
+      busy.value = false;
+      const queued = pending;
+      pending = null;
+      schedule(delay);
+      if (queued && !delay) trigger(queued);
+    }
   }
 }

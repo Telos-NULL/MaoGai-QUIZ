@@ -222,3 +222,23 @@ test("仓库地址规范化、无分支时引导初始化、分页及非默认�
     global.fetch = original;
   }
 });
+
+test("首次默认 Gitee，空列表须核实根目录才能确认缺失", async () => {
+  assert.equal(migrate({}).activeProvider, "gitee");
+  const before = globalThis.fetch;
+  let root = [];
+  try {
+    globalThis.fetch = async (url) =>
+      Response.json(String(url).includes("progress.json") ? [] : root);
+    const api = client("gitee", "user/data", "mock", "master");
+    await assert.rejects(api.read(), /无法确认/);
+    root = [{ name: "progress.json", type: "dir" }];
+    await assert.rejects(api.read(), /是目录/);
+    root = [{ name: "progress.json", type: "file" }];
+    await assert.rejects(api.read(), /已有/);
+    root = [{ name: "README.md" }];
+    assert.equal(await api.read(), null);
+  } finally {
+    globalThis.fetch = before;
+  }
+});

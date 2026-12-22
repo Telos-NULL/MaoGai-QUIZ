@@ -19,6 +19,11 @@ import {
   platform,
   label,
   busy,
+  cancelSync,
+  phase,
+  elapsed,
+  retrying,
+  retrySeconds,
   state,
   remote,
   status,
@@ -108,21 +113,24 @@ function reset() {
   mode.value = modes[b.value.mode] ? b.value.mode : "";
 }
 async function resume(pass = "") {
+  const origin = platform.value;
   working.value = true;
   try {
     if (pass || ["address", "device"].includes(b.value.mode))
       await restoreCredential(pass);
-    reset();
+    if (origin === platform.value) reset();
   } catch (e) {
+    if (origin !== platform.value) return;
     status.value = e.message;
     broken.value = !pass;
     password.value = "";
   } finally {
-    working.value = false;
+    if (origin === platform.value) working.value = false;
   }
 }
 async function select(p) {
-  if (busy.value || working.value || platform.value === p) return;
+  if (platform.value === p || (working.value && !busy.value)) return;
+  cancelSync(true);
   forgetRuntime();
   prefs.value.activeProvider = p;
   broken.value = false;
@@ -246,20 +254,37 @@ async function upload(e) {
 <template>
   <div class="panel sync-settings">
     <h2>云端进度同步</h2>
+
+    <div class="providers">
+      <button
+        v-for="(name, key) in names"
+        :key="key"
+        :disabled="working && !busy"
+        :aria-pressed="platform === key"
+        :class="{ selected: platform === key }"
+        @click="select(key)"
+      >
+        <Cloud />{{ name
+        }}<small v-if="key === 'gitee'" class="suggested">推荐</small
+        ><small>{{ prefs.providers[key].mode ? "已绑定" : "未绑定" }}</small>
+      </button>
+    </div>
+    <p>两端共用本地学习记录，仅同步当前平台。切换平台会停止当前任务。</p>
+    <p role="status">
+      {{ busy ? label + " · " + phase + " · " + elapsed + " 秒" : status }}
+    </p>
+    <div class="flex" v-if="busy">
+      <button class="stop" @click="cancelSync()">停止同步</button>
+    </div>
+    <div class="flex" v-else-if="retrying">
+      <span>{{ retrySeconds }} 秒后重试</span
+      ><button @click="run()">立即重试</button
+      ><button @click="cancelSync()">取消重试</button>
+    </div>
+    <label v-if="unlocked || !busy"
+      ><input type="checkbox" v-model="b.auto" /> 启用自动同步</label
+    >
     <fieldset :disabled="busy || working">
-      <div class="providers">
-        <button
-          v-for="(name, key) in names"
-          :key="key"
-          :aria-pressed="platform === key"
-          :class="{ selected: platform === key }"
-          @click="select(key)"
-        >
-          <Cloud />{{ name
-          }}<small>{{ prefs.providers[key].mode ? "已绑定" : "未绑定" }}</small>
-        </button>
-      </div>
-      <p>两端共用本地学习记录，仅同步当前平台。</p>
       <div v-if="b.repo" class="box">
         {{ label }} · {{ repoUrl(platform, b.repo) }} / {{ b.branch }}　{{
           state
@@ -300,7 +325,7 @@ async function upload(e) {
           </tbody>
         </table>
       </details>
-      <p role="status">{{ busy ? "正在访问 " + label + "…" : status }}</p>
+
       <div v-if="needsPassword">
         <label
           >本地保护密码<input
@@ -348,9 +373,9 @@ async function upload(e) {
                 href="https://gitee.com/profile/personal_access_tokens"
                 target="_blank"
                 rel="noopener"
-                >创建 Gitee 私人令牌</a
-              >，仅授予读写私有仓库所需的 projects
-              权限。若无法限定单仓库，建议使用只接触此数据仓库的独立同步账号。主账号令牌可能授权其他项目。
+                >创建 Gitee 仓库级私人令牌</a
+              >，仅选择自己的 MaoGai-Data
+              私有仓库。按需授权读取仓库信息、分支、提交历史及读写文件。不要授权其他项目或分享令牌。
             </li>
             <li>
               打开私有数据仓库首页，复制浏览器地址栏中的完整网址，粘贴到「仓库地址」。输入令牌后点击「测试连接」，确认默认分支或从列表选择其他分支，再选择凭据保存方式并绑定。
@@ -398,12 +423,13 @@ async function upload(e) {
           >填写令牌后点击「测试连接」加载分支。直接绑定时使用当前分支或仓库默认分支。</small
         >
         <label
-          >{{ label }} 访问令牌<input
+          >{{ platform === "gitee" ? "Gitee 仓库级私人令牌" : "GitHub 访问令牌"
+          }}<input
             type="password"
             autocomplete="off"
             v-model="token"
             :placeholder="
-              platform === 'github' ? 'github_pat_…' : 'Gitee 私人令牌'
+              platform === 'github' ? 'github_pat_…' : 'Gitee 仓库级私人令牌'
             "
         /></label>
       </template>
@@ -434,7 +460,7 @@ async function upload(e) {
             绑定后{{ b.auto && b.start ? "立即智能同步，" : ""
             }}{{
               b.auto ? "每 " + b.minutes + " 分钟检查一次" : "仅手动同步"
-            }}。测试连接只读。
+            }}。测试连接会只读检查分支和进度文件。
           </p>
           <div class="flex">
             <button @click="bind(true)">测试连接</button
@@ -470,7 +496,7 @@ async function upload(e) {
       <button v-if="unlocked" class="primary full" @click="run()">
         <RefreshCw />智能同步
       </button>
-      <label><input type="checkbox" v-model="b.auto" /> 启用自动同步</label>
+
       <template v-if="b.auto">
         <label
           >同步间隔
