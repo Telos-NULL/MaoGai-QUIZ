@@ -724,3 +724,20 @@ button:disabled {
 .toast {
   pointer-events: none;
 }
+
+.save-choice {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.save-choice:has(input:checked) {
+  background: var(--tint);
+  border-color: var(--green);
+}
+.save-choice small {
+  padding-left: 24px;
+}
+.save-choice input {
+  margin-right: 9px;
+}

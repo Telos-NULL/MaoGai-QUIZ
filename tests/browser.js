@@ -1,3 +1,4 @@
+import { seal } from "../src/vault.js";
 import { chromium, expect } from "@playwright/test";
 import { preview } from "vite";
 import { tmpdir } from "node:os";
@@ -46,9 +47,12 @@ try {
   await click("历史");
   await see("模拟考试");
   await click("同步");
-  let file = null;
+  let file = null,
+    githubId = 123,
+    denied = false;
   await p.route("https://api.github.com/**", (route) => {
     const r = route.request();
+    if (denied) return route.fulfill({ status: 401, json: {} });
     if (r.method() === "PUT") {
       file = { sha: "abc", content: r.postDataJSON().content };
       return route.fulfill({ json: { content: file } });
@@ -56,13 +60,28 @@ try {
     if (r.url().includes("/contents/"))
       return route.fulfill({ status: file ? 200 : 404, json: file || {} });
     return route.fulfill({
-      json: { private: true, default_branch: "main", size: 0 },
+      json: { id: githubId, private: true, default_branch: "main", size: 0 },
     });
   });
   await p.getByPlaceholder("用户名/MaoGai-Data").fill("user/data");
-  await p.locator("input[type=password]").first().fill("mock");
-  await click("绑定并检查");
+  await p.locator("input[type=password]").first().fill("github_pat_mock");
+  await p.locator('input[value="device"]').check();
+  await click("绑定并保存");
   await see("推送完成");
+  githubId = 999;
+  await p.locator(".sync-settings .full").click();
+  await see("仓库 ID 已变化");
+  githubId = 123;
+  denied = true;
+  await p.locator(".sync-settings .full").click();
+  await see("令牌已失效");
+  await expect(p.getByPlaceholder("用户名/MaoGai-Data")).toHaveValue(
+    "user/data",
+  );
+  denied = false;
+  await p.locator("input[type=password]").first().fill("github_pat_mock");
+  await click("绑定并保存");
+  await expect(p.locator(".sync-settings .full")).toBeEnabled();
   await click("↑ 推送进度");
   await see("推送完成");
   file.sha = "modified-on-another-device";
@@ -101,7 +120,7 @@ try {
       });
     }
     return route.fulfill({
-      json: { private: true, default_branch: "master", size: 1 },
+      json: { id: 456, private: true, default_branch: "master", size: 1 },
     });
   });
   await p.locator(".providers button").last().click();
@@ -111,7 +130,8 @@ try {
     .getByPlaceholder("用户名/MaoGai-Data")
     .fill("https://gitee.com/user/progress.git");
   await auth.fill("gitee-mock");
-  await click("绑定并检查");
+  await p.locator('input[value="device"]').check();
+  await click("绑定并保存");
   await expect(p.getByRole("status")).toContainText("推送完成");
   await expect(p.locator(".sync-settings .box")).toContainText(
     "user/progress / master",
@@ -171,21 +191,121 @@ try {
   expect(await p.locator(".option").count()).toBe(2);
   await p.locator(".option").first().click();
   await p.reload();
-  await see("解锁同步");
-  await click("解锁同步");
-  await expect(p.getByPlaceholder("用户名/MaoGai-Data")).toHaveValue(
-    "user/progress",
+  await click("同步设置");
+  await expect(p.locator(".sync-settings .box")).toContainText(
+    "user/progress / master",
+  );
+  await expect(p.locator(".sync-settings .full")).toBeEnabled();
+  await expect(auth).toHaveCount(0);
+  const stored = () =>
+    p.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const r = indexedDB.open("MaoGai-QUIZ-2023");
+        r.onsuccess = () => resolve(r.result);
+      });
+      const results = await new Promise((resolve) => {
+        const r = db.transaction("kv").objectStore("kv").getAll();
+        r.onsuccess = () => resolve(r.result);
+      });
+      db.close();
+      return {
+        json: JSON.stringify(results),
+        keys: results.filter((x) => x.key).map((x) => x.key.extractable),
+      };
+    });
+  const snapshot = await stored();
+  expect(snapshot.keys).toEqual([false, false]);
+  expect(snapshot.json).not.toMatch(
+    /user\/data|user\/progress|github_pat_mock|gitee-mock|master/,
   );
   await p.locator(".providers button").first().click();
-  await expect(p.getByPlaceholder("用户名/MaoGai-Data")).toHaveValue(
-    "user/data",
+  await expect(p.locator(".sync-settings .box")).toContainText(
+    "user/data / main",
   );
-  await expect(auth).toHaveValue("");
+  await expect(p.locator(".sync-settings .full")).toBeEnabled();
+  const settings = () => p.getByText("账户与安全", { exact: true }).click();
+  await settings();
+  await click("更改保存方式或密码");
+  await p.locator('input[value="password"]').check();
+  await p
+    .getByPlaceholder("至少 10 个字符，忘记后需重新绑定")
+    .fill("correct-password");
+  await click("保存安全设置");
+  await see("凭据保存方式已更新");
+  await p.reload();
+  await click("解锁同步");
+  await p.getByPlaceholder("输入原本的本地密码").fill("wrong");
+  await click("解锁并检查");
+  await see("本地密码错误");
+  await p.getByPlaceholder("输入原本的本地密码").fill("correct-password");
+  await click("解锁并检查");
+  await expect(p.locator(".sync-settings .box")).toContainText(
+    "user/data / main",
+  );
+  await expect(p.locator(".sync-settings .full")).toBeEnabled();
+  await settings();
+  await click("更改保存方式或密码");
+  await p.locator('input[value="session"]').check();
+  await click("保存安全设置");
+  await see("凭据保存方式已更新");
+  await p.reload();
+  await click("绑定云端");
+  await expect(p.getByPlaceholder("用户名/MaoGai-Data")).toHaveValue("");
+  expect((await stored()).keys).toEqual([false]);
   await click("首页");
   await click("继续练习");
   expect(await p.locator(".option.selected").count()).toBe(1);
   await click("交卷");
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  // Seed the previous release's exact IndexedDB layout without real credentials.
+  const legacy = await seal("github_pat_mock", "old-password");
+  await p.evaluate(async (vault) => {
+    const db = await new Promise((resolve) => {
+      const r = indexedDB.open("MaoGai-QUIZ-2023");
+      r.onsuccess = () => resolve(r.result);
+    });
+    const tx = db.transaction("kv", "readwrite"),
+      kv = tx.objectStore("kv"),
+      req = kv.get("state");
+    req.onsuccess = () => {
+      const local = req.result;
+      Object.assign(local.prefs.providers.github, {
+        repo: "user/data",
+        branch: "main",
+        vault,
+        log: ["test-log"],
+      });
+      local.prefs.activeProvider = "github";
+      kv.delete("binding-v2:github");
+      kv.delete("binding-v2:gitee");
+      Object.assign(local.prefs.providers.gitee, {
+        repo: "user/progress",
+        branch: "master",
+      });
+      kv.put(local, "state");
+    };
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    db.close();
+  }, legacy);
+  await p.reload();
+  await click("解锁同步");
+  await see("首次解锁后将迁移旧版凭据");
+  expect((await stored()).json).not.toMatch(
+    /user\/data|user\/progress|github_pat_mock/,
+  );
+  await p.getByPlaceholder("输入原本的本地密码").fill("old-password");
+  await click("解锁并检查");
+  await expect(p.locator(".sync-settings .full")).toBeEnabled();
+  expect((await stored()).json).toContain("test-log");
+  await p.reload();
+  await click("解锁同步");
+  await p.getByPlaceholder("输入原本的本地密码").fill("old-password");
+  await click("解锁并检查");
+  await expect(p.locator(".sync-settings .full")).toBeEnabled();
+  await p.locator(".providers button").last().click();
+  await expect(p.getByPlaceholder("用户名/MaoGai-Data")).toHaveValue(
+    "user/progress",
+  );
   await p.context().setOffline(true);
   await p.reload();
   await see("学习进度");

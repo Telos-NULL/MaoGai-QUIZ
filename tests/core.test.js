@@ -53,7 +53,7 @@ test("限定仓库地址并拒绝公开仓库", async () => {
   const original = global.fetch;
   try {
     global.fetch = async () => Response.json({ private: false });
-    await assert.rejects(github("zzz/test", "test", "main").check());
+    await assert.rejects(github("zzz/test", "github_pat_test", "main").check());
   } finally {
     global.fetch = original;
   }
@@ -127,4 +127,38 @@ test("平台识别及跨平台令牌保护", () => {
   assert.throws(() =>
     client("github", "https://github.com.example.org/me/data", "mock"),
   );
+});
+
+import { protect, unprotect } from "../src/vault.js";
+test("绑定凭据的加密、身份隔离与完整性", async () => {
+  const value = {
+    repo: "test/private",
+    repositoryId: "42",
+    branch: "main",
+    token: "fake",
+  };
+  const device = await protect("github", value, "device");
+  assert.equal(device.key.extractable, false);
+  assert.deepEqual(await unprotect("github", device), value);
+  await assert.rejects(unprotect("gitee", device));
+  new Uint8Array(device.bytes)[0] ^= 1;
+  await assert.rejects(unprotect("github", device));
+  const protectedValue = await protect(
+    "gitee",
+    value,
+    "password",
+    "sample-passphrase",
+  );
+  assert.equal(protectedValue.key, undefined);
+  await assert.rejects(unprotect("gitee", protectedValue, "wrong"));
+  assert.deepEqual(
+    await unprotect("gitee", protectedValue, "sample-passphrase"),
+    value,
+  );
+});
+test("拒绝 Classic 令牌及错误平台，禁止路径越界", () => {
+  assert.throws(() => client("github", "user/data", "ghp_test"));
+  assert.throws(() => client("github", "user/data", "gitee-mock"));
+  assert.throws(() => client("github", "user/..", "github_pat_test"));
+  assert.throws(() => client("github", "user/data", "github_pat_test", ".."));
 });

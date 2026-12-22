@@ -27,6 +27,12 @@ export function client(platform, input, token, branch = "") {
     throw Error("请填写独立的私有仓库和对应平台的令牌");
   if (gitee && /^(gh[pousr]_|github_pat_)/.test(token.trim()))
     throw Error("请使用 Gitee 私人令牌");
+  if (!gitee && /^(gh[pousr]_|[0-9a-f]{40}$)/i.test(token.trim()))
+    throw Error("请使用 GitHub 细粒度令牌，仅授权数据仓库");
+  if (!gitee && !/^github_pat_[a-zA-Z0-9_]+$/.test(token.trim()))
+    throw Error("请输入 GitHub 细粒度令牌");
+  if (branch.trim() === "." || branch.trim() === "..") throw Error("无效分支");
+  if (/[\r\n]/.test(token.trim())) throw Error("令牌格式错误");
   const base =
     (gitee ? "https://gitee.com/api/v5" : "https://api.github.com") +
     "/repos/" +
@@ -74,7 +80,9 @@ export function client(platform, input, token, branch = "") {
       branch.trim() || info.default_branch || (gitee ? "master" : "main");
     if (info.size !== 0 || branch !== info.default_branch)
       await request("/branches/" + encodeURIComponent(branch));
-    return { repo, branch };
+    if (!/^[1-9]\d*$/.test(String(info.id)))
+      throw Error("无法核对仓库 ID，已停止同步");
+    return { repo, branch, repositoryId: String(info.id) };
   }
   async function read(ref = branch) {
     let f;
@@ -85,6 +93,7 @@ export function client(platform, input, token, branch = "") {
       throw e;
     }
     if (!f.sha || typeof f.sha !== "string") throw Error("远端文件缺少版本号");
+    if (!/^[a-z0-9_-]+$/i.test(f.sha)) throw Error("远端文件版本无效");
     let content = f.content;
     if (!content && gitee)
       content = (await request("/git/blobs/" + encodeURIComponent(f.sha)))

@@ -1,8 +1,16 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { RefreshCw, Cloud } from "@lucide/vue";
-import { seal, unlock } from "./vault";
-import { prefs, notify, date, data, download, undo, replace } from "./store";
+import {
+  saveCredential,
+  prefs,
+  notify,
+  date,
+  data,
+  download,
+  undo,
+  replace,
+} from "./store";
 import { records, stats } from "./core";
 import { names, detect } from "./sync/platform";
 import { binding } from "./sync/plan";
@@ -18,7 +26,10 @@ import {
   unlocked,
   next,
   startScheduler,
-  lock,
+  bound,
+  forgetRuntime,
+  restoreCredential,
+  changeMode,
   run,
 } from "./sync/engine";
 const repo = ref(b.value.repo),
@@ -27,7 +38,27 @@ const repo = ref(b.value.repo),
   password = ref(""),
   policy = ref("合并"),
   working = ref(false);
-const editing = ref(!b.value.repo);
+const editing = ref(false),
+  changing = ref(false),
+  mode = ref(""),
+  broken = ref(false);
+const modes = {
+  device: "记住此设备",
+  password: "使用密码保护",
+  session: "仅本次使用",
+};
+const needsPassword = computed(
+  () =>
+    !unlocked.value &&
+    !b.value.repo &&
+    !broken.value &&
+    ["legacy", "password"].includes(b.value.mode),
+);
+const formVisible = computed(
+  () =>
+    editing.value || (!unlocked.value && !needsPassword.value && !broken.value),
+);
+
 const custom = ref(false);
 const intervals = [1, 3, 5, 10, 15, 30, 60];
 function totals(d) {
@@ -48,73 +79,123 @@ const here = computed(() => totals(data.value)),
 let dispose;
 onMounted(() => {
   dispose = startScheduler();
+  resume();
 });
 onUnmounted(() => dispose?.());
-function select(p) {
-  if (busy.value || working.value) return;
-  if (platform.value !== p) {
-    lock();
-    prefs.value.activeProvider = p;
-  }
+function reset() {
   repo.value = b.value.repo;
   branch.value = b.value.branch;
   token.value = password.value = "";
   policy.value = "合并";
-  editing.value = !unlocked.value;
-  custom.value = false;
+  editing.value = changing.value = custom.value = false;
+  mode.value = modes[b.value.mode] ? b.value.mode : "";
+}
+async function resume(pass = "") {
+  working.value = true;
+  try {
+    if (pass || ["address", "device"].includes(b.value.mode))
+      await restoreCredential(pass);
+    reset();
+  } catch (e) {
+    status.value = e.message;
+    broken.value = !pass;
+    password.value = "";
+  } finally {
+    working.value = false;
+  }
+}
+async function select(p) {
+  if (busy.value || working.value || platform.value === p) return;
+  forgetRuntime();
+  prefs.value.activeProvider = p;
+  broken.value = false;
+  reset();
+  await resume();
 }
 defineExpose({ select });
-function address(e) {
-  const value = e.target.value;
-  const p = detect(value);
+async function address(e) {
+  const value = e.target.value,
+    p = detect(value);
   if (p && p !== platform.value) {
-    select(p);
+    await select(p);
+    if (bound.value) {
+      notify("已切换平台，请核对现有绑定");
+      return;
+    }
     branch.value = "";
   }
   repo.value = value;
 }
+function validateMode() {
+  if (!mode.value) throw Error("请选择凭据保存方式");
+  if (mode.value === "password" && password.value.length < 10)
+    throw Error("请设置至少 10 个字符的本地密码");
+}
 async function bind(test = false) {
-  const form = { repo: repo.value, branch: branch.value, token: token.value };
-  await run(test ? "测试" : "绑定", { form });
-  if (!test && unlocked.value) {
-    repo.value = b.value.repo;
-    branch.value = b.value.branch;
-    editing.value = false;
+  try {
+    if (!test) validateMode();
+    const form = {
+      repo: repo.value,
+      branch: branch.value,
+      token: token.value,
+      mode: mode.value,
+      password: password.value,
+    };
+    const ok = await run(test ? "测试" : "绑定", { form });
+    if (ok && !test) reset();
+  } catch (e) {
+    notify(e.message);
   }
 }
-async function vault(save) {
+async function applyMode() {
   working.value = true;
   try {
-    if (save) {
-      b.value.vault = await seal(token.value, password.value);
-      notify("已加密保存当前平台令牌");
-    } else {
-      token.value = await unlock(b.value.vault, password.value);
-      repo.value = b.value.repo;
-      branch.value = b.value.branch;
-      await bind();
-    }
-    password.value = "";
+    validateMode();
+    await changeMode(mode.value, password.value);
+    reset();
+    notify("凭据保存方式已更新");
   } catch (e) {
     notify(e.message);
   } finally {
     working.value = false;
   }
 }
-function clear() {
-  lock();
-  token.value = password.value = "";
-  b.value.vault = null;
+function edit() {
+  reset();
   editing.value = true;
+  // The current token is not copied into editable fields.
 }
-function unlink() {
+async function clear(unlink = false) {
   if (
-    !confirm("解除 " + label.value + " 绑定？保留本地数据和另一个平台的配置。")
+    !confirm(
+      unlink
+        ? "解除当前绑定并删除本机凭据？学习数据保留。"
+        : "清除本机保存的令牌？后续需要重新输入。",
+    )
   )
     return;
-  clear();
-  prefs.value.providers[platform.value] = binding();
-  select(platform.value);
+  working.value = true;
+  try {
+    const c = b.value,
+      keep = !unlink && !!c.repo;
+    await saveCredential(
+      platform.value,
+      keep
+        ? { repo: c.repo, branch: c.branch, repositoryId: c.repositoryId }
+        : null,
+      keep ? "address" : "",
+    );
+    forgetRuntime();
+    if (unlink) prefs.value.providers[platform.value] = binding();
+    else c.mode = keep ? "address" : "";
+    broken.value = false;
+    reset();
+    await resume();
+  } catch {
+    notify("清除失败，请检查浏览器存储权限");
+  } finally {
+    working.value = false;
+  }
 }
 async function upload(e) {
   const file = e.target.files[0];
@@ -144,13 +225,15 @@ async function upload(e) {
           @click="select(key)"
         >
           <Cloud />{{ name
-          }}<small>{{ prefs.providers[key].repo ? "已绑定" : "未绑定" }}</small>
+          }}<small>{{ prefs.providers[key].mode ? "已绑定" : "未绑定" }}</small>
         </button>
       </div>
-      <p>仅同步当前平台。两端共用本地学习记录，切换平台后需要重新解锁。</p>
+      <p>两端共用本地学习记录，仅同步当前平台。</p>
       <div v-if="b.repo" class="box">
-        {{ label }} · {{ b.repo }} / {{ b.branch }}　{{ state }} <br />本地
-        {{ here[0] }} 条答题记录　远端
+        {{ label }} · {{ b.repo }} / {{ b.branch }}　{{ state }}
+        <br /><strong>{{ modes[b.mode] || "等待补充令牌" }}</strong>
+        {{ b.mode === "device" || b.mode === "password" ? " · 已加密保存" : ""
+        }}<br />本地 {{ here[0] }} 条答题记录　远端
         {{ remote === undefined ? "待检查" : (there[0] || 0) + " 条" }}
         <br /><small
           >上次同步 {{ b.last ? date(b.last) : "暂无" }}<br />上次检查
@@ -185,7 +268,23 @@ async function upload(e) {
         </table>
       </details>
       <p role="status">{{ busy ? "正在访问 " + label + "…" : status }}</p>
-      <template v-if="editing || !unlocked">
+      <div v-if="needsPassword">
+        <label
+          >本地保护密码<input
+            type="password"
+            autocomplete="off"
+            v-model="password"
+            @keyup.enter="password && resume(password)"
+            placeholder="输入原本的本地密码"
+        /></label>
+        <button class="primary" :disabled="!password" @click="resume(password)">
+          解锁并检查
+        </button>
+        <p v-if="b.mode === 'legacy'">
+          首次解锁后将迁移旧版凭据，继续使用密码保护。
+        </p>
+      </div>
+      <template v-if="formVisible">
         <details :key="platform">
           <summary>如何创建 {{ label }} 仓库和令牌？</summary>
           <ol>
@@ -208,7 +307,8 @@ async function upload(e) {
                 rel="noopener"
                 >创建 GitHub 细粒度令牌</a
               >，选 Only select repositories，仅选数据仓库，Contents 设为 Read
-              and write。
+              and write。不要使用 Classic
+              令牌。网页无法从令牌前缀核实实际授权范围。
             </li>
             <li v-else>
               <a
@@ -217,7 +317,7 @@ async function upload(e) {
                 rel="noopener"
                 >创建 Gitee 私人令牌</a
               >，仅授予读写私有仓库所需的 projects
-              权限。授权可能覆盖其他项目，请妥善保管。
+              权限。若无法限定单仓库，建议使用只接触此数据仓库的独立同步账号。主账号令牌可能授权其他项目。
             </li>
             <li>
               填写地址和令牌，再绑定。默认会自动合并本地和云端记录，可在下方关闭自动同步。令牌不会写入进度文件。
@@ -242,35 +342,66 @@ async function upload(e) {
               platform === 'github' ? 'github_pat_…' : 'Gitee 私人令牌'
             "
         /></label>
-        <p>
-          绑定后{{ b.auto && b.start ? "立即智能同步，" : ""
-          }}{{
-            b.auto ? "每 " + b.minutes + " 分钟检查一次" : "仅手动同步"
-          }}。测试连接只读。
-        </p>
-        <div class="flex">
-          <button @click="bind(true)">测试连接</button
-          ><button class="primary" @click="bind()">绑定并检查</button>
+      </template>
+      <template v-if="formVisible || changing">
+        <h3>凭据保存方式</h3>
+        <label class="save-choice" v-for="(name, key) in modes" :key="key">
+          <input type="radio" v-model="mode" :value="key" name="save-mode" />{{
+            name
+          }}
+          <small>{{
+            {
+              device:
+                "仅限个人设备。仓库和令牌加密保存，打开网页自动解锁。能使用此浏览器的人也能同步。",
+              password: "加密保存仓库和令牌，重新打开时输入本地密码。",
+              session: "不保存仓库和令牌，刷新或切换平台后需要重新绑定。",
+            }[key]
+          }}</small>
+        </label>
+        <label v-if="mode === 'password'"
+          >设置本地密码<input
+            type="password"
+            autocomplete="new-password"
+            v-model="password"
+            placeholder="至少 10 个字符，忘记后需重新绑定"
+        /></label>
+        <template v-if="formVisible">
+          <p>
+            绑定后{{ b.auto && b.start ? "立即智能同步，" : ""
+            }}{{
+              b.auto ? "每 " + b.minutes + " 分钟检查一次" : "仅手动同步"
+            }}。测试连接只读。
+          </p>
+          <div class="flex">
+            <button @click="bind(true)">测试连接</button
+            ><button class="primary" @click="bind()">
+              {{ mode === "session" ? "本次绑定" : "绑定并保存" }}</button
+            ><button v-if="editing" @click="reset">取消</button>
+          </div>
+        </template>
+        <div v-else class="flex">
+          <button @click="applyMode" class="primary">保存安全设置</button
+          ><button @click="reset">取消</button>
         </div>
       </template>
-      <details v-if="b.repo" :open="!!b.vault && !unlocked">
-        <summary>
-          {{ b.vault ? "解锁本地令牌" : "可选 · 加密记住令牌" }}
-        </summary>
-        <p>
-          令牌仅在本页使用。可用本地密码加密保存在此浏览器，刷新后需重新解锁。
-        </p>
-        <input
-          type="password"
-          autocomplete="new-password"
-          placeholder="本地密码（至少 10 个字符）"
-          v-model="password"
-        />
-        <button v-if="b.vault" @click="vault(false)">解锁并检查</button>
-        <button v-else :disabled="!unlocked || editing" @click="vault(true)">
-          加密保存
-        </button>
-        <button v-if="b.vault" @click="clear">删除凭据</button>
+      <details v-if="bound">
+        <summary>账户与安全</summary>
+        <div class="flex">
+          <button v-if="unlocked" @click="edit">修改仓库或更新令牌</button>
+          <button
+            v-if="unlocked"
+            @click="
+              reset();
+              changing = true;
+            "
+          >
+            更改保存方式或密码
+          </button>
+          <button v-if="b.repo && b.mode !== 'address'" @click="clear()">
+            清除令牌并取消信任
+          </button>
+          <button @click="clear(true)">解除绑定</button>
+        </div>
       </details>
       <button v-if="unlocked" class="primary full" @click="run()">
         <RefreshCw />智能同步
@@ -359,17 +490,6 @@ async function upload(e) {
         <p v-for="(l, i) in b.log" :key="i">{{ l }}</p>
         <p v-if="!b.log.length">暂无记录</p>
       </details>
-      <div v-if="b.repo" class="flex">
-        <button
-          v-if="unlocked"
-          @click="
-            lock();
-            select(platform);
-          "
-        >
-          锁定并修改绑定</button
-        ><button @click="unlink">解除绑定</button>
-      </div>
       <h3>本地备份</h3>
       <div class="flex">
         <button @click="download">导出 JSON</button

@@ -56,6 +56,7 @@ const modes = [
 const syncPanel = ref(null);
 import {
   config as binding,
+  bound,
   label as providerLabel,
   busy as syncing,
   state as syncState,
@@ -468,11 +469,11 @@ const recent = computed(() =>
           ><button
             @click="syncNow"
             :title="'智能同步 · ' + syncState"
-            :aria-label="binding.repo ? '智能同步' : '同步'"
+            :aria-label="bound ? '智能同步' : '同步'"
             :disabled="syncing"
           >
             <RefreshCw :class="{ spinning: syncing }" />
-            <span class="wide">{{ binding.repo ? "智能同步" : "同步" }}</span>
+            <span class="wide">{{ bound ? "智能同步" : "同步" }}</span>
           </button>
         </div>
       </div>
@@ -556,11 +557,11 @@ const recent = computed(() =>
           <Cloud />
           <div class="cloudinfo">
             {{
-              binding.repo
+              bound
                 ? providerLabel + " · " + syncState
                 : "进度自动保存在此浏览器"
             }}
-            <small v-if="binding.repo"
+            <small v-if="bound"
               >{{
                 binding.last
                   ? "上次 " + date(binding.last).split(" ").at(-1)
@@ -573,8 +574,8 @@ const recent = computed(() =>
             >
           </div>
           <button class="end primary" :disabled="syncing" @click="syncNow">
-            <RefreshCw v-if="binding.repo" :class="{ spinning: syncing }" />{{
-              !binding.repo
+            <RefreshCw v-if="bound" :class="{ spinning: syncing }" />{{
+              !bound
                 ? "绑定云端"
                 : !unlocked
                   ? "解锁同步"
@@ -1051,8 +1052,8 @@ const recent = computed(() =>
           ><Cloud class="big" />
           <h2>多设备自动同步</h2>
           <p>
-            可选绑定自己的私有数据仓库。解锁后默认每 5
-            分钟自动合并进度，离开前也可以点首页的「智能同步」。
+            可选绑定自己的私有数据仓库。个人设备可选择「记住此设备」，下次打开自动解锁。默认每
+            5 分钟自动合并进度，离开前也可以点首页的「智能同步」。
           </p>
           <div class="flex">
             <button @click="setupCloud('github')">GitHub</button

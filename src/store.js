@@ -1,5 +1,6 @@
 import { fingerprint, migrate } from "./sync/plan.js";
 import { ref, watch, computed } from "vue";
+import { protect, unprotect } from "./vault.js";
 import { openDB } from "idb";
 import { empty, records, stats, validate, merge } from "./core";
 const db = openDB("MaoGai-QUIZ-2023", 1, {
@@ -31,6 +32,92 @@ export function notify(text) {
 }
 const failure = () =>
   (error.value = "本地保存失败，请导出备份并检查浏览器存储权限与空间");
+const slot = (p) => "binding-v2:" + p;
+// Whitelist persisted preferences. Credentials and runtime fields never reach state.
+function snapshot() {
+  const { dark, font, auto, random, goal, guide, activeProvider, providers } =
+    prefs.value;
+  const safe = {
+    dark,
+    font,
+    auto,
+    random,
+    goal,
+    guide,
+    activeProvider,
+    providers: {},
+  };
+  for (const p of ["github", "gitee"]) {
+    const {
+      log,
+      sha,
+      dirty,
+      last,
+      checked,
+      auto,
+      minutes,
+      start,
+      online,
+      focus,
+      practice,
+      exam,
+    } = providers[p];
+    safe.providers[p] = {
+      log,
+      sha,
+      dirty,
+      last,
+      checked,
+      auto,
+      minutes,
+      start,
+      online,
+      focus,
+      practice,
+      exam,
+    };
+  }
+  return plain({ data: data.value, prefs: safe });
+}
+async function migrateCredentials(d) {
+  const updates = [];
+  for (const p of ["github", "gitee"]) {
+    const b = prefs.value.providers[p];
+    let record = await d.get("kv", slot(p));
+    if (!record && (b.repo || b.vault)) {
+      record = await protect(
+        p,
+        plain({ repo: b.repo, branch: b.branch, vault: b.vault }),
+        b.vault ? "legacy" : "address",
+      );
+      updates.push([slot(p), record]);
+    }
+    Object.assign(b, {
+      mode: record?.mode || "",
+      repo: "",
+      branch: "",
+      vault: null,
+    });
+  }
+  const tx = d.transaction("kv", "readwrite");
+  for (const [key, record] of updates) tx.store.put(record, key);
+  tx.store.put(snapshot(), "state");
+  await tx.done;
+}
+export async function readCredential(provider, password) {
+  const d = await db;
+  return unprotect(provider, await d.get("kv", slot(provider)), password);
+}
+export async function saveCredential(provider, payload, mode, password) {
+  const d = await db;
+  if (mode === "session" || !mode) await d.delete("kv", slot(provider));
+  else
+    await d.put(
+      "kv",
+      await protect(provider, payload, mode, password),
+      slot(provider),
+    );
+}
 export async function load() {
   try {
     const d = await db;
@@ -38,22 +125,19 @@ export async function load() {
     if (local) {
       data.value = validate(local.data);
       Object.assign(prefs.value, migrate(local.prefs));
+      await migrateCredentials(d);
     }
     watch(
       () => fingerprint(data.value),
       () => {
         for (const b of Object.values(prefs.value.providers))
-          if (b.repo) b.dirty = true;
+          if (b.repo || b.mode) b.dirty = true;
       },
     );
     watch(
       [data, prefs],
       () => {
-        d.put(
-          "kv",
-          plain({ data: data.value, prefs: prefs.value }),
-          "state",
-        ).catch(failure);
+        d.put("kv", snapshot(), "state").catch(failure);
       },
       { deep: true },
     );

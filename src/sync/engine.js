@@ -1,5 +1,14 @@
 import { computed, ref, nextTick, watch } from "vue";
-import { prefs, plain, data, replace, notify, date } from "../store.js";
+import {
+  readCredential,
+  saveCredential,
+  prefs,
+  plain,
+  data,
+  replace,
+  notify,
+  date,
+} from "../store.js";
 import { client, names } from "./platform.js";
 import { fingerprint, plan, summary, retryDelay } from "./plan.js";
 import { empty } from "../core.js";
@@ -16,8 +25,9 @@ export const busy = ref(false),
   online = ref(navigator.onLine);
 const secret = ref("");
 export const unlocked = computed(() => !!secret.value);
+export const bound = computed(() => !!(config.value.mode || config.value.repo));
 export const state = computed(() =>
-  !config.value.repo
+  !bound.value
     ? "未绑定"
     : busy.value
       ? "同步中…"
@@ -63,6 +73,50 @@ export function lock() {
   status.value = "";
   remote.value = undefined;
   versions.value = [];
+}
+function infoOf(b) {
+  return { repo: b.repo, branch: b.branch, repositoryId: b.repositoryId };
+}
+export function forgetRuntime() {
+  lock();
+  const b = config.value;
+  Object.assign(b, { repo: "", branch: "", repositoryId: null });
+  if (b.mode === "session") b.mode = "";
+}
+export async function changeMode(mode, password) {
+  if (!secret.value || busy.value) throw Error("请先解锁并等待同步完成");
+  const b = config.value;
+  await saveCredential(
+    platform.value,
+    { ...infoOf(b), token: secret.value },
+    mode,
+    password,
+  );
+  b.mode = mode;
+}
+export async function restoreCredential(password = "") {
+  if (busy.value) return;
+  const b = config.value;
+  if (!b.mode || b.mode === "session") return;
+  const saved = await readCredential(platform.value, password);
+  const { repo, branch, repositoryId, token } = saved;
+  Object.assign(b, { repo, branch, repositoryId });
+  if (!token) return;
+  if (b.mode === "legacy") {
+    const ok = await run("绑定", {
+      form: { repo, branch, token, mode: "password", password },
+    });
+    if (!ok && b.mode === "legacy" && !status.value.includes("令牌无效")) {
+      b.repo = b.branch = "";
+      throw Error(status.value || "请联网后再次解锁旧版凭据");
+    }
+    return;
+  }
+  secret.value = token;
+  paused.value = false;
+  status.value = "已解锁 " + label.value;
+  schedule();
+  if (b.start) trigger("解锁后");
 }
 export function trigger(reason) {
   const b = config.value;
@@ -121,6 +175,13 @@ async function operation(mode, { reason, form, overwrite, refId }) {
     form?.branch ?? b.branch,
   );
   const info = await api.check();
+  if (
+    b.repositoryId &&
+    b.repositoryId !== info.repositoryId &&
+    (mode !== "绑定" || b.repo.toLowerCase() === info.repo.toLowerCase())
+  )
+    throw Error("仓库 ID 已变化。请先核实仓库归属，再解除旧绑定并重新绑定。");
+
   if (mode === "测试") {
     status.value = "连接成功 · 私有仓库可读取";
     return;
@@ -156,8 +217,15 @@ async function operation(mode, { reason, form, overwrite, refId }) {
       !confirm("切换数据仓库会保留本地学习记录。请确认新仓库也属于本人。")
     )
       return;
+    await saveCredential(
+      platform.value,
+      { ...info, token: form.token.trim() },
+      form.mode,
+      form.password,
+    );
+    Object.assign(b, info, { mode: form.mode });
     if (changed) {
-      Object.assign(b, { ...info, last: 0, sha: "", log: [], vault: null });
+      Object.assign(b, { last: 0, checked: 0, sha: "", log: [] });
       versions.value = [];
     }
     secret.value = form.token.trim();
@@ -178,7 +246,7 @@ async function operation(mode, { reason, form, overwrite, refId }) {
         ? "进度不同，可智能同步"
         : "本地与远端一致";
     if (mode === "绑定" && b.auto && b.start) pending = "解锁后";
-    return;
+    return true;
   }
   const smart = mode === "智能";
   if (!smart) {
@@ -240,13 +308,14 @@ export async function run(mode = "智能", options = {}) {
   let delay;
   try {
     const execute = () => operation(mode, options);
-    if (navigator.locks)
-      await navigator.locks.request("maogai-sync:" + platform.value, execute);
-    else await execute();
+    const result = navigator.locks
+      ? await navigator.locks.request("maogai-sync:" + platform.value, execute)
+      : await execute();
     if (["智能", "推送", "拉取"].includes(mode)) {
       paused.value = false;
       attempt.value = 0;
     }
+    return result;
   } catch (e) {
     const transient =
       e instanceof TypeError ||
@@ -261,9 +330,21 @@ export async function run(mode = "智能", options = {}) {
         status.value += "，稍后重试";
       } else {
         paused.value = true;
-        if ([401, 403].includes(e.status)) secret.value = "";
+        if (e.status === 401) {
+          secret.value = "";
+          const current = config.value;
+          if (current.mode === "device") {
+            try {
+              await saveCredential(platform.value, infoOf(current), "address");
+              current.mode = "address";
+            } catch {
+              notify("未能清除已失效的本地令牌");
+            }
+          }
+          status.value = "令牌已失效，请更新访问令牌。仓库和学习记录已保留。";
+        }
       }
-      log((reason || "手动") + " · 失败 · " + status.value);
+      log((reason || "手动") + " · 失败 · " + (e.status || "请检查网络或绑定"));
     }
     if (!reason || !transient) notify(status.value);
   } finally {
