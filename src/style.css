@@ -32,13 +32,13 @@
 }
 button,
 input,
-select {
+.picker {
   font: inherit;
   color: inherit;
   accent-color: var(--green);
 }
 button,
-select,
+.picker,
 summary {
   cursor: pointer;
 }
@@ -54,7 +54,6 @@ button {
   border-radius: 12px;
   transition: 0.16s;
 }
-button:hover,
 button.selected {
   color: var(--green);
   background: var(--tint);
@@ -66,8 +65,10 @@ button.primary {
   background: #146b59;
   color: white;
 }
-button.primary:hover {
-  background: #095746;
+@media (hover: hover) and (pointer: fine) {
+  button.primary:hover {
+    background: #095746;
+  }
 }
 .lucide {
   width: 20px;
@@ -160,8 +161,10 @@ button.orange {
   margin-top: 23px;
   padding: 12px 22px;
 }
-button.orange:hover {
-  background: #ffe4c0;
+@media (hover: hover) and (pointer: fine) {
+  button.orange:hover {
+    background: #ffe4c0;
+  }
 }
 .panel,
 .tile {
@@ -249,9 +252,11 @@ small {
 .tile .end {
   color: var(--sub);
 }
-.tile:hover {
-  transform: translateY(-2px);
-  border-color: var(--green);
+@media (hover: hover) and (pointer: fine) {
+  .tile:hover {
+    transform: translateY(-2px);
+    border-color: var(--green);
+  }
 }
 .line {
   width: 100%;
@@ -367,7 +372,7 @@ label {
   margin: 12px 0;
 }
 input:not([type="checkbox"], [type="range"], [hidden]),
-select {
+.picker {
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -742,7 +747,7 @@ button:disabled {
   margin-right: 9px;
 }
 
-.branch-select {
+.branch-.picker {
   display: block;
   width: 100%;
 }
@@ -769,5 +774,226 @@ button.stop {
   .cloudinfo {
     flex: 1;
     min-width: 110px;
+  }
+}
+
+:root {
+  -webkit-tap-highlight-color: transparent;
+}
+button,
+summary,
+.brand {
+  touch-action: manipulation;
+  user-select: none;
+}
+:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+button:enabled:active,
+summary:active,
+.brand:active {
+  filter: brightness(0.9);
+  transition-duration: 60ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  button:where(:hover):not(.primary, .orange, .destructive) {
+    color: var(--green);
+    background: var(--tint);
+  }
+}
+html:has(dialog[open], .shade, .card-mask) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body {
+  padding-top: env(safe-area-inset-top);
+}
+.picker {
+  font-weight: 500;
+  justify-content: space-between;
+  gap: 12px;
+  display: inline-flex;
+}
+.picker span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker svg,
+.choices svg {
+  flex: none;
+  width: 18px;
+}
+.popup {
+  color: var(--text);
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 0;
+  max-height: 90dvh;
+  max-width: calc(100vw - 24px);
+  overscroll-behavior: contain;
+  box-shadow: 0 16px 50px #001e1c26;
+}
+.popup::backdrop {
+  background: #09231e80;
+}
+.popup section {
+  padding: 20px;
+}
+.popup h3 {
+  margin: 0;
+}
+.confirm {
+  width: 390px;
+}
+.confirm p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.confirm button {
+  flex: 1;
+}
+.destructive {
+  background: #a33026;
+  color: white;
+}
+.sheet {
+  margin: 0;
+  inset: var(--top) auto auto var(--left);
+  width: 336px;
+  max-height: min(94dvh, 428px);
+}
+.sheet section {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+  gap: 10px;
+  padding: 14px;
+}
+.choices {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 48px;
+  padding: 4px;
+}
+.choices button {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  margin: 1px 0;
+}
+.choices button:not(.selected, :hover) {
+  background: transparent;
+}
+.grip {
+  touch-action: none;
+  padding-left: 6px;
+}
+.grip button {
+  padding: 8px;
+}
+.sheet small {
+  width: 100%;
+}
+.sheet .cancel {
+  color: var(--green);
+}
+.card-mask {
+  position: fixed;
+  inset: 0;
+  background: #09231e80;
+  z-index: 8;
+}
+.card-close {
+  float: right;
+}
+@media (max-width: 960px) {
+  main.wrap {
+    padding-bottom: calc(100px + env(safe-area-inset-bottom));
+  }
+  nav button {
+    flex: 1;
+    padding-inline: 0;
+  }
+  .sheet,
+  aside.visible {
+    position: fixed;
+    inset: auto 0 0;
+    margin: 0;
+    border-radius: 24px 24px 0 0;
+    max-width: 100%;
+    width: 100%;
+    max-height: 88dvh;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  .sheet {
+    bottom: var(--keyboard, 0px);
+    max-height: min(88dvh, var(--available, 100dvh));
+  }
+  .sheet[open],
+  aside.visible {
+    animation: slide-up 0.18s ease-out;
+  }
+  aside.visible {
+    z-index: 9;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .sheet section {
+    padding-top: 20px;
+    max-height: calc(
+      min(86dvh, var(--available, 100dvh)) - 12px - env(safe-area-inset-bottom)
+    );
+  }
+  .grip:before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: calc(50% - 20px);
+    width: 40px;
+    height: 4px;
+    border-radius: 9px;
+    background: var(--border);
+  }
+  .tiles {
+    grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  }
+  input {
+    font-size: 16px;
+    scroll-margin: 80px;
+  }
+}
+@media (pointer: coarse), (max-width: 960px) {
+  button,
+  summary {
+    min-height: 44px;
+  }
+  button {
+    min-width: 44px;
+  }
+  .choices button:not(.selected) {
+    background: transparent;
+  }
+}
+@keyframes slide-up {
+  from {
+    transform: translateY(36px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  button:active {
+    transform: none;
   }
 }

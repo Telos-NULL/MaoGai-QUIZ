@@ -1,3 +1,4 @@
+import { ask } from "./navigation";
 import { fingerprint, migrate } from "./sync/plan.js";
 import { ref, watch, computed } from "vue";
 import { protect, unprotect } from "./vault.js";
@@ -208,7 +209,8 @@ export async function replace(incoming, join, signal) {
 export async function undo() {
   const prev = await (await db).get("kv", "previous");
   if (!prev) return notify("暂无可恢复的备份");
-  if (confirm("恢复上一次导入或拉取前的本地记录？")) await replace(prev, false);
+  if (await ask("恢复上一次导入或拉取前的本地记录？", "恢复备份", true))
+    await replace(prev, false);
 }
 export function download() {
   const a = document.createElement("a");

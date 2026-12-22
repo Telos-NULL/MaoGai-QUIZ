@@ -1,4 +1,6 @@
 <script setup>
+import SelectMenu from "./components/SelectMenu.vue";
+import { ask } from "./navigation";
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { RefreshCw, Cloud } from "@lucide/vue";
 import {
@@ -80,7 +82,6 @@ const formVisible = computed(
     editing.value || (!unlocked.value && !needsPassword.value && !broken.value),
 );
 
-const custom = ref(false);
 const intervals = [1, 3, 5, 10, 15, 30, 60];
 function totals(d) {
   if (!d) return [];
@@ -109,7 +110,7 @@ function reset() {
   branch.value = b.value.branch;
   token.value = password.value = "";
   policy.value = "合并";
-  editing.value = changing.value = custom.value = false;
+  editing.value = changing.value = false;
   mode.value = modes[b.value.mode] ? b.value.mode : "";
 }
 async function resume(pass = "") {
@@ -206,11 +207,13 @@ function edit() {
 }
 async function clear(unlink = false) {
   if (
-    !confirm(
+    !(await ask(
       unlink
         ? "解除当前绑定并删除本机凭据？学习数据保留。"
         : "清除本机保存的令牌？后续需要重新输入。",
-    )
+      unlink ? "解除绑定" : "清除令牌",
+      true,
+    ))
   )
     return;
   working.value = true;
@@ -239,7 +242,14 @@ async function clear(unlink = false) {
 async function upload(e) {
   const file = e.target.files[0];
   try {
-    if (file && confirm(policy.value + "导入本地备份？")) {
+    if (
+      file &&
+      (await ask(
+        policy.value + "导入本地备份？",
+        "导入",
+        policy.value === "覆盖",
+      ))
+    ) {
       await replace(JSON.parse(await file.text()), policy.value === "合并");
       if (policy.value === "覆盖") b.value.auto = false;
       notify("导入成功");
@@ -398,27 +408,19 @@ async function upload(e) {
         >
         <label
           >分支
-          <select
+          <SelectMenu
             class="branch-select"
+            title="分支"
             v-model="branch"
             :disabled="!branches.length"
-          >
-            <option v-if="!branch" value="" disabled>
-              {{ branches.length ? "请选择分支" : "自动识别默认分支" }}
-            </option>
-            <option
-              v-for="name in branches.length
-                ? branches
-                : branch
-                  ? [branch]
-                  : []"
-              :key="name"
-              :value="name"
-            >
-              {{ name }}{{ name === defaultBranch ? "（默认分支）" : "" }}
-            </option>
-          </select></label
-        >
+            :placeholder="branches.length ? '请选择分支' : '自动识别默认分支'"
+            :options="
+              branches.map((value) => ({
+                value,
+                label: value + (value === defaultBranch ? '（默认分支）' : ''),
+              }))
+            "
+        /></label>
         <small v-if="!branches.length"
           >填写令牌后点击「测试连接」加载分支。直接绑定时使用当前分支或仓库默认分支。</small
         >
@@ -500,35 +502,12 @@ async function upload(e) {
       <template v-if="b.auto">
         <label
           >同步间隔
-          <select
-            :value="
-              custom || !intervals.includes(b.minutes) ? 'custom' : b.minutes
-            "
-            @change="
-              custom = $event.target.value === 'custom';
-              if (!custom) b.minutes = Number($event.target.value);
-            "
-          >
-            <option v-for="n in intervals" :value="n">每 {{ n }} 分钟</option>
-            <option value="custom">自定义</option>
-          </select>
-          <template v-if="custom || !intervals.includes(b.minutes)">
-            <input
-              type="number"
-              min="1"
-              max="1440"
-              :value="b.minutes"
-              @change="
-                b.minutes = Math.min(
-                  1440,
-                  Math.max(1, Math.floor(Number($event.target.value) || 5)),
-                );
-                $event.target.value = b.minutes;
-              "
-            />
-            分钟</template
-          ></label
-        >
+          <SelectMenu
+            title="同步间隔"
+            v-model="b.minutes"
+            minutes
+            :options="intervals"
+        /></label>
         <small
           >下次检查
           {{
@@ -583,10 +562,11 @@ async function upload(e) {
       <h3>本地备份</h3>
       <div class="flex">
         <button @click="download">导出 JSON</button
-        ><select v-model="policy">
-          <option>合并</option>
-          <option>覆盖</option></select
-        ><button @click="$refs.file.click()">导入 JSON</button
+        ><SelectMenu
+          title="导入方式"
+          v-model="policy"
+          :options="['合并', '覆盖']"
+        /><button @click="$refs.file.click()">导入 JSON</button
         ><button @click="undo">恢复上次备份</button>
       </div>
       <input hidden type="file" ref="file" accept=".json" @change="upload" />

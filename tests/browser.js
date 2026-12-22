@@ -16,12 +16,15 @@ try {
     console.log(e);
     errors.push(e);
   });
-  p.on("dialog", (d) => d.accept());
+  const accept = () => p.locator("dialog[open] .accept").click();
   const click = (name) =>
     p.getByRole("button", { name, exact: true }).first().click();
   const see = async (s) => expect(p.locator("body")).toContainText(s);
   await p.clock.install();
   await p.goto("http://127.0.0.1:4188/MaoGai-QUIZ/");
+  await click("下一步");
+  await p.goBack();
+  await see("新手指南　1 / 3");
   await click("下一步");
   await click("下一步");
   await click("开始使用");
@@ -29,11 +32,16 @@ try {
   await click("开始顺序练习");
   await p.locator(".option").nth(2).click();
   await see("回答正确");
+  await p.getByRole("button", { name: /题卡/ }).click();
+  await expect(p.locator("aside")).toBeVisible();
+  await p.goBack();
+  await expect(p.locator("aside")).toBeHidden();
   await click("下一题");
   await p.reload();
   await click("继续练习");
   await see("原题 2");
   await click("结束练习");
+  await accept();
   await click("完整回顾");
   await see("回答正确");
   await click("首页");
@@ -42,9 +50,34 @@ try {
   await p.locator(".tile").nth(3).click();
   await click("开始考试 · 25 题");
   await p.locator(".option").first().click();
+  await p.goBack();
+  await see("暂时退出考试");
+  await p.goBack();
+  await expect(p.locator("dialog[open]")).toHaveCount(0);
+  await expect(p.locator(".option.selected")).toHaveCount(1);
+  await p.goBack();
+  await accept();
+  await see("开始考试");
+  await p.goForward();
+  await expect(p.locator(".option.selected")).toHaveCount(1);
   await click("交卷");
+  await accept();
   await see("完整回顾");
   await click("历史");
+  await see("模拟考试");
+  await click("同步");
+  const interval = p.getByRole("button", { name: /同步间隔，/ });
+  await interval.click();
+  await p.goBack();
+  await expect(p.locator("dialog[open]")).toHaveCount(0);
+  await interval.click();
+  await click("自定义时间");
+  await p.getByLabel("自定义分钟数").fill("17");
+  await click("确定");
+  await expect(interval).toContainText("17 分钟");
+  await interval.click();
+  await click("每 5 分钟");
+  await p.goBack();
   await see("模拟考试");
   await click("同步");
   await expect(p.locator(".providers button").first()).toHaveAttribute(
@@ -78,17 +111,23 @@ try {
   await p.locator("input[type=password]").first().fill("github_pat_mock");
   await click("测试连接");
   const selectBranch = p.locator(".branch-select");
-  await expect(selectBranch).toHaveValue("main");
-  await expect(selectBranch.locator("option:checked")).toHaveText(
-    "main（默认分支）",
-  );
+
+  await expect(selectBranch.locator("span")).toHaveText("main（默认分支）");
   await expect(p.getByPlaceholder(/用户名\/MaoGai-Data/)).toHaveValue(
     "https://github.com/user/data",
   );
-  await selectBranch.selectOption("study/2023");
+  await selectBranch.click();
+  await p
+    .locator("dialog[open] .choices button")
+    .filter({ hasText: "study/2023" })
+    .click();
   await click("测试连接");
-  await expect(selectBranch).toHaveValue("study/2023");
-  await selectBranch.selectOption("main");
+  await expect(selectBranch).toContainText("study/2023");
+  await selectBranch.click();
+  await p
+    .locator("dialog[open] .choices button")
+    .filter({ hasText: "main" })
+    .click();
   expect(file).toBeNull();
   await p.locator('input[value="device"]').check();
   await click("绑定并保存");
@@ -108,12 +147,14 @@ try {
   await click("绑定并保存");
   await expect(p.locator(".sync-settings .full")).toBeEnabled();
   await click("↑ 推送进度");
+  await accept();
   await see("推送完成");
   file.sha = "modified-on-another-device";
   await click("↑ 推送进度");
   await see("已刷新远端信息");
   expect(file.sha).toBe("modified-on-another-device");
   await click("↓ 拉取进度");
+  await accept();
   await see("拉取完成");
   expect(Buffer.from(file.content, "base64").toString()).not.toContain("mock");
   const methods = [];
@@ -162,7 +203,7 @@ try {
     .fill("https://gitee.com/user/progress.git");
   await auth.fill("gitee-mock");
   await click("测试连接");
-  await expect(selectBranch).toHaveValue("master");
+  await expect(selectBranch).toContainText("master");
   await expect(p.getByPlaceholder(/用户名\/MaoGai-Data/)).toHaveValue(
     "https://gitee.com/user/progress",
   );
@@ -212,6 +253,13 @@ try {
   await expect(p.getByRole("status")).toContainText("已取消本轮重试");
   await p.unroute(progressRoute);
   await p.setViewportSize({ width: 390, height: 844 });
+  await interval.click();
+  await p.screenshot({
+    path: join(tmpdir(), "mg-sheet.png"),
+    animations: "disabled",
+  });
+  await p.goBack();
+  await expect(p.locator("dialog[open]")).toHaveCount(0);
   await p.screenshot({ path: join(tmpdir(), "mg-cloud.png") });
   await click("首页");
   await p.screenshot({ path: join(tmpdir(), "mg-smart.png") });
@@ -220,6 +268,10 @@ try {
   await click("题库");
   await p.getByPlaceholder("搜索题干、选项或题号，如 1-20").fill("0-22");
   await click("练习本题");
+  await p.goBack();
+  await expect(p.getByPlaceholder(/搜索题干/)).toHaveValue("0-22");
+  await p.goForward();
+  await see("单题练习");
   blocked = null;
   await p.route(progressRoute, (route) =>
     route.request().method() === "PUT" ? hold(route) : route.fallback(),
@@ -241,6 +293,7 @@ try {
   await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
   await see("回答正确");
   await click("结束练习");
+  await accept();
   await expect.poll(() => methods.length).toBe(3);
   await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
   expect(methods).toEqual(["POST", "PUT", "PUT"]);
@@ -333,6 +386,7 @@ try {
   await click("继续练习");
   expect(await p.locator(".option.selected").count()).toBe(1);
   await click("交卷");
+  await accept();
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   // Seed the previous release's exact IndexedDB layout without real credentials.
   const legacy = await seal("github_pat_mock", "old-password");
@@ -386,6 +440,51 @@ try {
   await p.context().setOffline(true);
   await p.reload();
   await see("学习进度");
+  expect(errors).toHaveLength(0);
+  const phone = await browser.newPage({
+    viewport: { width: 360, height: 740 },
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  phone.setDefaultTimeout(4000);
+  phone.on("pageerror", (e) => errors.push(e));
+  await phone.goto("http://127.0.0.1:4188/MaoGai-QUIZ/");
+  const tap = (name) =>
+    phone.getByRole("button", { name, exact: true }).first().tap();
+  await tap("跳过");
+  await phone.locator('[title="切换主题"]').tap();
+  await expect(phone.locator("html")).toHaveClass(/dark/);
+  await tap("题库");
+  await tap("题库");
+  await expect(phone.locator("nav button").first()).toHaveCSS(
+    "-webkit-tap-highlight-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await phone.getByRole("button", { name: /题目类型，/ }).tap();
+  await tap("判断题型");
+  await expect(phone.locator(".picker").first()).toContainText("判断题型");
+  await phone.goBack();
+  await expect(phone.locator(".hero")).toBeVisible();
+  await tap("同步");
+  await phone.getByRole("button", { name: /同步间隔，/ }).tap();
+  await tap("自定义时间");
+  await phone.getByLabel("自定义分钟数").fill("0");
+  await expect(phone.getByRole("button", { name: "确定" })).toBeDisabled();
+  await phone.getByLabel("自定义分钟数").fill("12");
+  await phone.screenshot({ path: join(tmpdir(), "mg-dark-sheet.png") });
+  await tap("确定");
+  await expect(phone.getByRole("button", { name: /同步间隔，/ })).toContainText(
+    "12 分钟",
+  );
+  expect(
+    await phone.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBeTruthy();
+  await phone.goBack();
+  await expect(phone.locator(".hero")).toBeVisible();
+  await phone.close();
   expect(errors).toHaveLength(0);
   console.log("Browser checks passed", tmpdir());
 } finally {

@@ -1,4 +1,17 @@
 <script setup>
+import { nextTick } from "vue";
+import SelectMenu from "./components/SelectMenu.vue";
+import ConfirmDialog from "./components/ConfirmDialog.vue";
+import {
+  ask,
+  question,
+  layer,
+  showLayer,
+  closeLayer,
+  startNavigation,
+  visit,
+  back,
+} from "./navigation";
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import {
   House,
@@ -76,9 +89,10 @@ function syncNow() {
   run();
 }
 function setupCloud(p) {
-  closeGuide();
-  go("同步");
-  syncPanel.value.select(p);
+  closeGuide(() => {
+    go("同步");
+    if (p) syncPanel.value.select(p);
+  });
 }
 const page = ref("首页"),
   guide = ref(0),
@@ -201,7 +215,63 @@ const answer = (x) =>
         : "",
     )
     .join("");
-function go(p) {
+const fields = {
+  page,
+  mode,
+  sel,
+  kind,
+  filter,
+  limit,
+  query,
+  showAll,
+  historyType,
+  custom,
+  nums,
+  points,
+  minutes,
+  review,
+  reveal,
+};
+function snapshot() {
+  const state = {
+    scroll: window.scrollY,
+    visible: visible.value,
+    look: lookPos.value,
+    session: ["练习", "结果"].includes(page.value) ? active.value : null,
+  };
+  for (const [k, r] of Object.entries(fields))
+    state[k] = Array.isArray(r.value) ? [...r.value] : r.value;
+  return state;
+}
+async function restore(state) {
+  clearTimeout(autoTimer);
+  const s = state.session;
+  const session =
+    s &&
+    (sessions.value.find(
+      (x) => x === s || (x.id === s.id && x.rev === s.rev),
+    ) ||
+      sessions.value.find((x) => x.id === s.id && x.parents.includes(s.rev)));
+  active.value = session || null;
+  for (const [k, r] of Object.entries(fields)) r.value = state[k];
+  if (["练习", "结果"].includes(page.value)) {
+    if (!session) page.value = "历史";
+    else if (session.done && !review.value) page.value = "结果";
+    else if (!session.done) {
+      review.value = false;
+      page.value = "练习";
+    }
+  }
+  lookPos.value = state.look;
+  lastTick = Date.now();
+  tick();
+  await nextTick();
+  visible.value = state.visible;
+  await nextTick();
+  window.scrollTo(0, state.scroll);
+}
+function go(p, replace = false) {
+  if (!replace && (p === page.value || !visit(p === "首页"))) return false;
   clearTimeout(autoTimer);
   page.value = p;
   card.value = false;
@@ -215,6 +285,7 @@ function go(p) {
     showAll.value = false;
   }
   window.scrollTo(0, 0);
+  return true;
 }
 function setup(m, i) {
   go("组卷");
@@ -252,6 +323,7 @@ function start() {
   }
 }
 function create(qs, name, isExam = false, source = null) {
+  if (layer.value || page.value === "练习") return;
   if (!qs.length) return notify("当前范围没有可练习的题目");
   const time = Date.now(),
     mins = source?.mins || minutes.value;
@@ -297,14 +369,11 @@ function touch(s = active.value) {
   s.rev = uid();
 }
 function open(s, look = false) {
+  if (!go(s.done && !look ? "结果" : "练习")) return;
   active.value = s;
   review.value = look;
   lastTick = now.value = Date.now();
-  if (s.done && !look) {
-    go("结果");
-    return;
-  }
-  go("练习");
+  if (s.done && !look) return;
   if (look) {
     lookPos.value = 0;
     return;
@@ -315,6 +384,7 @@ function open(s, look = false) {
 }
 const lookPos = ref(0);
 function jump(i) {
+  if (card.value) return closeLayer(() => jump(i));
   if (i < 0 || i >= active.value.items.length) return;
   clearTimeout(autoTimer);
   reveal.value = false;
@@ -350,17 +420,20 @@ function submit() {
   if (prefs.value.auto && item.value.pick === q.value.a)
     autoTimer = setTimeout(() => jump(active.value.pos + 1), 750);
 }
-function finish(s, timeout = false) {
+async function finish(s, timeout = false) {
   if (s.done) return;
   const n = s.items.length - count(s);
   if (
     !timeout &&
-    !confirm(
+    !(await ask(
       (n ? "还有 " + n + " 道未完成。" : "") +
         (s.exam ? "确认交卷？" : "结束本次练习？"),
-    )
+      s.exam ? "交卷" : "结束练习",
+      true,
+    ))
   )
     return;
+  if (s.done) return;
   const end = Math.min(Date.now(), s.exam ? s.until : Infinity);
   if (s.exam) {
     for (const x of s.items) {
@@ -371,7 +444,10 @@ function finish(s, timeout = false) {
   }
   s.done = end;
   touch(s);
-  if (page.value === "练习" && s === active.value) go("结果");
+  if (page.value === "练习" && s === active.value) {
+    if (layer.value) closeLayer();
+    go("结果", true);
+  }
   if (s.exam ? binding.value.exam : binding.value.practice)
     trigger(s.exam ? "考试交卷" : "练习结束");
   if (timeout) notify("考试时间已到，已自动交卷");
@@ -390,6 +466,13 @@ function tick() {
   for (const s of pending.value) if (s.exam && s.until <= t) finish(s, true);
 }
 function key(e) {
+  if (layer.value) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      back();
+    }
+    return;
+  }
   if (
     page.value !== "练习" ||
     guide.value ||
@@ -401,7 +484,7 @@ function key(e) {
     return;
   const i = "abcd".indexOf(e.key.toLowerCase()),
     p = review.value ? lookPos.value : active.value.pos;
-  if (e.key === "Escape") go("首页");
+  if (e.key === "Escape") back();
   if (e.key === "ArrowLeft") jump(p - 1);
   if (e.key === "ArrowRight" || e.key === " ") {
     e.preventDefault();
@@ -415,18 +498,58 @@ function key(e) {
   if (i >= 0 || /^[1-4]$/.test(e.key))
     choose(item.value.order[i >= 0 ? i : Number(e.key) - 1]);
 }
-function closeGuide() {
-  guide.value = 0;
-  prefs.value.guide = true;
+function showGuide() {
+  clearTimeout(autoTimer);
+  if (
+    showLayer((system) => {
+      if (system && guide.value > 1) {
+        guide.value--;
+        showGuide();
+      } else {
+        guide.value = 0;
+        prefs.value.guide = true;
+      }
+    })
+  )
+    guide.value = guide.value || 1;
 }
+function closeGuide(after) {
+  closeLayer(typeof after === "function" ? after : null);
+}
+function showDetail(q) {
+  clearTimeout(autoTimer);
+  if (showLayer(() => (detail.value = null))) detail.value = q;
+}
+function toggleCard() {
+  if (card.value) return closeLayer();
+  if (!matchMedia("(max-width:960px)").matches) {
+    document.querySelector("aside")?.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  if (showLayer(() => (card.value = false))) {
+    clearTimeout(autoTimer);
+    card.value = true;
+  }
+}
+let stopNavigation;
 onMounted(async () => {
   await load();
-  if (!prefs.value.guide) guide.value = 1;
+  stopNavigation = startNavigation(
+    snapshot,
+    restore,
+    () =>
+      page.value === "练习" &&
+      active.value?.exam &&
+      !active.value.done &&
+      !review.value,
+  );
+  if (!prefs.value.guide) showGuide();
   tick();
   interval = setInterval(tick, 1000);
   window.addEventListener("keydown", key);
 });
 onUnmounted(() => {
+  stopNavigation?.();
   clearInterval(interval);
   window.removeEventListener("keydown", key);
 });
@@ -450,8 +573,9 @@ const recent = computed(() =>
 </script>
 <template>
   <div v-if="error" class="alert">{{ error }}</div>
-  <template v-if="ready">
-    <header>
+  <template v-if="ready"
+    ><ConfirmDialog v-if="question" />
+    <header :inert="!!(guide || detail || card)">
       <div class="wrap flex">
         <strong class="brand" @click="go('首页')"
           ><img src="/icon.svg" />毛概刷题</strong
@@ -466,7 +590,7 @@ const recent = computed(() =>
           </button>
         </nav>
         <div class="flex end">
-          <button title="使用教程" @click="guide = 1"><CircleHelp /></button
+          <button title="使用教程" @click="showGuide"><CircleHelp /></button
           ><button title="切换主题" @click="prefs.dark = !prefs.dark">
             <Sun v-if="prefs.dark" /><Moon v-else /></button
           ><button
@@ -482,7 +606,11 @@ const recent = computed(() =>
         </div>
       </div>
     </header>
-    <main class="wrap" :style="{ '--size': prefs.font + 'px' }">
+    <main
+      :inert="!!(guide || detail)"
+      class="wrap"
+      :style="{ '--size': prefs.font + 'px' }"
+    >
       <template v-if="page === '首页'">
         <div class="hero">
           <div class="eyebrow">
@@ -675,13 +803,21 @@ const recent = computed(() =>
             >
           </div>
           <div v-else class="flex">
-            <select v-model="kind">
-              <option v-for="k in ['全部', ...types]" :value="k">
-                {{ k }}题型
-              </option></select
-            ><select v-model="filter">
-              <option v-for="f in allFilters">{{ f }}</option>
-            </select>
+            <SelectMenu
+              title="题目类型"
+              v-model="kind"
+              :options="
+                ['全部', ...types].map((value) => ({
+                  value,
+                  label: value + '题型',
+                }))
+              "
+            />
+            <SelectMenu
+              title="题目筛选"
+              v-model="filter"
+              :options="allFilters"
+            />
             <label v-if="page === '组卷'"
               >题量 <input type="number" min="0" v-model.number="limit" /> 0
               为全部</label
@@ -714,7 +850,7 @@ const recent = computed(() =>
           >
             <div class="flex">
               <small>{{ chapter(x.c) }} · {{ x.n }} · {{ x.k }}</small
-              ><button @click="detail = x">
+              ><button @click="showDetail(x)">
                 答题记录 {{ counts[x.id]?.count || 0 }}</button
               ><button class="end" @click="toggle(x.id)">
                 <Star :fill="star(x.id) ? 'orange' : 'none'" />
@@ -735,7 +871,7 @@ const recent = computed(() =>
       </template>
       <template v-if="page === '练习'">
         <div class="flex">
-          <button @click="go('首页')">‹ 返回</button
+          <button @click="back">‹ 返回</button
           ><b>{{ review ? "回顾" : active.name }}</b
           ><strong
             class="end"
@@ -791,7 +927,7 @@ const recent = computed(() =>
                       ? "回答正确"
                       : "回答错误"
               }}　正确答案 <b>{{ answer(item) }}</b>
-              <button @click="detail = q">本题记录</button>
+              <button @click="showDetail(q)">本题记录</button>
             </div>
             <div v-else-if="!active.exam" class="flex">
               <button v-if="q.k === '多选'" class="primary" @click="submit">
@@ -801,7 +937,7 @@ const recent = computed(() =>
             <div class="flex actions">
               <button @click="jump((review ? lookPos : active.pos) - 1)">
                 上一题</button
-              ><button @click="card = !card">
+              ><button @click="toggleCard">
                 题卡 {{ (review ? lookPos : active.pos) + 1 }}/{{
                   active.items.length
                 }}
@@ -815,13 +951,17 @@ const recent = computed(() =>
               ><button
                 class="primary end"
                 v-else
-                @click="review ? go('结果') : finish(active)"
+                @click="review ? back() : finish(active)"
               >
                 {{ review ? "返回结果" : active.exam ? "交卷" : "完成" }}
               </button>
             </div>
           </div>
+          <div v-if="card" class="card-mask" @click="closeLayer()"></div>
           <aside :class="['panel', { visible: card }]">
+            <button v-if="card" class="card-close" @click="closeLayer()">
+              关闭
+            </button>
             <h3>答题卡 · {{ count(active) }} / {{ active.items.length }}</h3>
             <div class="tiles">
               <button
@@ -1020,14 +1160,20 @@ const recent = computed(() =>
           >
           <label><input type="checkbox" v-model="prefs.dark" /> 深色模式</label>
           <div class="flex">
-            <button @click="guide = 1">使用教程</button
+            <button @click="showGuide">使用教程</button
             ><button class="primary" @click="go('同步')">云端同步与备份</button>
           </div>
         </div></template
       >
       <Sync ref="syncPanel" v-show="page === '同步'" />
     </main>
-    <div class="shade" v-if="guide">
+    <div
+      class="shade"
+      role="dialog"
+      aria-modal="true"
+      aria-label="新手指南"
+      v-if="guide"
+    >
       <section role="dialog" aria-modal="true" class="panel modal">
         <div class="flex">
           <b>新手指南　{{ guide }} / 3</b
@@ -1066,14 +1212,7 @@ const recent = computed(() =>
         >
         <div class="flex">
           <button v-if="guide > 1" @click="guide--">上一步</button
-          ><button
-            v-if="guide === 3"
-            @click="
-              closeGuide();
-              go('同步');
-            "
-          >
-            去绑定</button
+          ><button v-if="guide === 3" @click="setupCloud()">去绑定</button
           ><button
             class="primary end"
             @click="guide === 3 ? closeGuide() : guide++"
@@ -1083,9 +1222,16 @@ const recent = computed(() =>
         </div>
       </section>
     </div>
-    <div v-if="detail" class="shade" @click.self="detail = null">
+    <div
+      v-if="detail"
+      role="dialog"
+      aria-modal="true"
+      aria-label="答题记录"
+      class="shade"
+      @click.self="closeLayer()"
+    >
       <section class="panel modal">
-        <button @click="detail = null">关闭</button>
+        <button @click="closeLayer()">关闭</button>
         <h3>{{ detail.t }}</h3>
         <p v-for="r in rows.filter((r) => r.id === detail.id).reverse()">
           {{ date(r.at) }} · {{ r.name }} ·

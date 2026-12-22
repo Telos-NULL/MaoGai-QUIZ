@@ -1,3 +1,4 @@
+import { ask } from "../navigation";
 import { computed, ref, nextTick, watch } from "vue";
 import {
   readCredential,
@@ -280,9 +281,11 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
   if (mode === "恢复") {
     if (
       !current ||
-      !confirm(
+      !(await ask(
         "恢复此版本到本地？将保留上次本地备份，原远端不变，并暂停自动同步。",
-      )
+        "恢复",
+        true,
+      ))
     )
       return;
     await replace(current.data, false, signal);
@@ -298,7 +301,11 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
     if (
       changed &&
       b.repo &&
-      !confirm("切换数据仓库会保留本地学习记录。请确认新仓库也属于本人。")
+      !(await ask(
+        "切换数据仓库会保留本地学习记录。请确认新仓库也属于本人。",
+        "切换仓库",
+        true,
+      ))
     )
       return;
     await saveCredential(
@@ -348,7 +355,7 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
     }
     if (!current && mode === "拉取") throw Error("远端尚无进度");
     if (
-      !confirm(
+      !(await ask(
         mode +
           "进度？" +
           (overwrite
@@ -356,10 +363,13 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
               ? "将以本地覆盖云端。"
               : "将以云端覆盖本地。"
             : "合并双方记录。"),
-      )
+        mode,
+        overwrite,
+      ))
     )
       return;
   }
+  signal.throwIfAborted();
   report("合并学习记录");
   const local = plain(data.value);
   const cloud = current?.data || empty();
