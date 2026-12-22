@@ -1,0 +1,197 @@
+import { chromium, expect } from "@playwright/test";
+import { preview } from "vite";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const server = await preview({
+  preview: { host: "127.0.0.1", port: 4188, strictPort: true },
+});
+let browser;
+try {
+  browser = await chromium.launch({ channel: process.env.BROWSER || "msedge" });
+  const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  p.setDefaultTimeout(4000);
+  const errors = [];
+  p.on("pageerror", (e) => {
+    console.log(e);
+    errors.push(e);
+  });
+  p.on("dialog", (d) => d.accept());
+  const click = (name) =>
+    p.getByRole("button", { name, exact: true }).first().click();
+  const see = async (s) => expect(p.locator("body")).toContainText(s);
+  await p.clock.install();
+  await p.goto("http://127.0.0.1:4188/MaoGai-QUIZ/");
+  await click("下一步");
+  await click("下一步");
+  await click("开始使用");
+  await p.screenshot({ path: join(tmpdir(), "mg-phone.png") });
+  await click("开始顺序练习");
+  await p.locator(".option").nth(2).click();
+  await see("回答正确");
+  await click("下一题");
+  await p.reload();
+  await click("继续练习");
+  await see("原题 2");
+  await click("结束练习");
+  await click("完整回顾");
+  await see("回答正确");
+  await click("首页");
+  await p.setViewportSize({ width: 1200, height: 890 });
+  await p.screenshot({ path: join(tmpdir(), "mg-wide.png") });
+  await p.locator(".tile").nth(3).click();
+  await click("开始考试 · 25 题");
+  await p.locator(".option").first().click();
+  await click("交卷");
+  await see("完整回顾");
+  await click("历史");
+  await see("模拟考试");
+  await click("同步");
+  let file = null;
+  await p.route("https://api.github.com/**", (route) => {
+    const r = route.request();
+    if (r.method() === "PUT") {
+      file = { sha: "abc", content: r.postDataJSON().content };
+      return route.fulfill({ json: { content: file } });
+    }
+    if (r.url().includes("/contents/"))
+      return route.fulfill({ status: file ? 200 : 404, json: file || {} });
+    return route.fulfill({
+      json: { private: true, default_branch: "main", size: 0 },
+    });
+  });
+  await p.getByPlaceholder("用户名/MaoGai-Data").fill("user/data");
+  await p.locator("input[type=password]").first().fill("mock");
+  await click("绑定并检查");
+  await see("推送完成");
+  await click("↑ 推送进度");
+  await see("推送完成");
+  file.sha = "modified-on-another-device";
+  await click("↑ 推送进度");
+  await see("已刷新远端信息");
+  expect(file.sha).toBe("modified-on-another-device");
+  await click("↓ 拉取进度");
+  await see("拉取完成");
+  expect(Buffer.from(file.content, "base64").toString()).not.toContain("mock");
+  const methods = [];
+  let giteeFile = null,
+    blockUpload = false,
+    release,
+    reads = 0;
+  await p.route("https://gitee.com/api/v5/**", async (route) => {
+    const r = route.request();
+    if (r.headers().authorization !== "Bearer gitee-mock")
+      errors.push("wrong platform authorization");
+    if (r.method() !== "GET") {
+      methods.push(r.method());
+      if (blockUpload) await new Promise((resolve) => (release = resolve));
+      giteeFile = {
+        sha: "gitee-" + methods.length,
+        content: r.postDataJSON().content,
+      };
+      return route.fulfill({
+        status: r.method() === "POST" ? 201 : 200,
+        json: { content: giteeFile },
+      });
+    }
+    if (r.url().includes("/contents/")) {
+      reads++;
+      return route.fulfill({
+        status: giteeFile ? 200 : 404,
+        json: giteeFile || {},
+      });
+    }
+    return route.fulfill({
+      json: { private: true, default_branch: "master", size: 1 },
+    });
+  });
+  await p.locator(".providers button").last().click();
+  const auth = p.locator("input[type=password]").first();
+  await expect(auth).toHaveValue("");
+  await p
+    .getByPlaceholder("用户名/MaoGai-Data")
+    .fill("https://gitee.com/user/progress.git");
+  await auth.fill("gitee-mock");
+  await click("绑定并检查");
+  await expect(p.getByRole("status")).toContainText("推送完成");
+  await expect(p.locator(".sync-settings .box")).toContainText(
+    "user/progress / master",
+  );
+  expect(methods).toEqual(["POST"]);
+  await p.locator(".sync-settings .full").click();
+  await expect(p.getByRole("status")).toContainText("无需更新");
+  expect(methods).toEqual(["POST"]);
+  const beforeTimer = reads;
+  await p.clock.fastForward(301000);
+  await expect.poll(() => reads).toBeGreaterThan(beforeTimer);
+  await expect(p.locator(".sync-settings .full")).toBeEnabled();
+  expect(methods).toEqual(["POST"]);
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.screenshot({ path: join(tmpdir(), "mg-cloud.png") });
+  await click("首页");
+  await p.screenshot({ path: join(tmpdir(), "mg-smart.png") });
+  await p.locator(".syncbar .primary").click();
+  await expect(p.locator(".syncbar .primary")).toBeEnabled();
+  await click("题库");
+  await p.getByPlaceholder("搜索题干、选项或题号，如 1-20").fill("0-22");
+  await click("练习本题");
+  blockUpload = true;
+  await p.locator('header button[aria-label="智能同步"]').click();
+  await expect.poll(() => !!release).toBeTruthy();
+  for (const option of await p.locator(".option").all()) await option.click();
+  await click("提交答案");
+  await see("回答正确");
+  blockUpload = false;
+  release();
+  await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
+  await see("回答正确");
+  await click("结束练习");
+  await expect.poll(() => methods.length).toBe(3);
+  await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
+  expect(methods).toEqual(["POST", "PUT", "PUT"]);
+  expect(
+    JSON.parse(Buffer.from(giteeFile.content, "base64")).sessions.at(-1)
+      .items[0].pick,
+  ).toBe("ABCD");
+  await click("首页");
+  await p.locator(".tile").nth(3).click();
+  await click("开始考试 · 25 题");
+  // A remote update must not detach the session being edited.
+  await p.locator('header button[aria-label="智能同步"]').click();
+  await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
+  const incoming = JSON.parse(Buffer.from(giteeFile.content, "base64"));
+  incoming.stars["0-1"] = { time: Date.now(), on: true };
+  giteeFile = {
+    sha: "remote-star",
+    content: Buffer.from(JSON.stringify(incoming)).toString("base64"),
+  };
+  await p.locator('header button[aria-label="智能同步"]').click();
+  await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
+  await p.getByRole("button", { name: /题卡/ }).click();
+  await p.locator(".tiles button").nth(15).click();
+  expect(await p.locator(".option").count()).toBe(2);
+  await p.locator(".option").first().click();
+  await p.reload();
+  await see("解锁同步");
+  await click("解锁同步");
+  await expect(p.getByPlaceholder("用户名/MaoGai-Data")).toHaveValue(
+    "user/progress",
+  );
+  await p.locator(".providers button").first().click();
+  await expect(p.getByPlaceholder("用户名/MaoGai-Data")).toHaveValue(
+    "user/data",
+  );
+  await expect(auth).toHaveValue("");
+  await click("首页");
+  await click("继续练习");
+  expect(await p.locator(".option.selected").count()).toBe(1);
+  await click("交卷");
+  await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await p.context().setOffline(true);
+  await p.reload();
+  await see("学习进度");
+  expect(errors).toHaveLength(0);
+  console.log("Browser checks passed", tmpdir());
+} finally {
+  await browser?.close();
+  await server.close();
+}

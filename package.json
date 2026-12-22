@@ -1,0 +1,24 @@
+{
+  "dependencies": {
+    "@lucide/vue": "^1.95.0",
+    "idb": "^8.0.4",
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "prettier": "^3.10.3",
+    "vite": "^8.4.5",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "name": "maogai-quiz",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test tests/core.test.js",
+    "browser": "node tests/browser.js",
+    "preview": "vite preview --host 127.0.0.1"
+  }
+}

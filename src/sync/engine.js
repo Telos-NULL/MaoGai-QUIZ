@@ -1,0 +1,276 @@
+import { computed, ref, nextTick, watch } from "vue";
+import { prefs, plain, data, replace, notify, date } from "../store.js";
+import { client, names } from "./platform.js";
+import { fingerprint, plan, summary, retryDelay } from "./plan.js";
+import { empty } from "../core.js";
+
+export const platform = computed(() => prefs.value.activeProvider);
+export const config = computed(() => prefs.value.providers[platform.value]);
+export const label = computed(() => names[platform.value]);
+export const busy = ref(false),
+  status = ref(""),
+  remote = ref(),
+  versions = ref([]),
+  paused = ref(false),
+  next = ref(0),
+  online = ref(navigator.onLine);
+const secret = ref("");
+export const unlocked = computed(() => !!secret.value);
+export const state = computed(() =>
+  !config.value.repo
+    ? "未绑定"
+    : busy.value
+      ? "同步中…"
+      : !unlocked.value
+        ? "待解锁"
+        : !online.value
+          ? "离线模式"
+          : paused.value
+            ? "需要处理"
+            : attempt.value
+              ? "等待重试"
+              : config.value.dirty
+                ? "待同步"
+                : remote.value?.sha !== config.value.sha && remote.value
+                  ? "远程有更新"
+                  : config.value.last
+                    ? "已同步"
+                    : "待检查",
+);
+const attempt = ref(0);
+let timer, pending;
+function stop() {
+  clearTimeout(timer);
+  next.value = 0;
+}
+function schedule(delay) {
+  stop();
+  const b = config.value;
+  if (!b.repo || !b.auto || !online.value || !secret.value || paused.value)
+    return;
+  const ms =
+    delay ??
+    Math.max(1, Math.min(1440, Math.floor(Number(b.minutes) || 5))) * 60000;
+  next.value = Date.now() + ms;
+  timer = setTimeout(() => trigger("定时"), ms);
+}
+export function lock() {
+  stop();
+  pending = null;
+  attempt.value = 0;
+  paused.value = false;
+  secret.value = "";
+  status.value = "";
+  remote.value = undefined;
+  versions.value = [];
+}
+export function trigger(reason) {
+  const b = config.value;
+  if (!b.auto || !secret.value || !online.value || paused.value) return;
+  if (busy.value) {
+    if (reason === "练习结束" || reason === "考试交卷") pending = reason;
+    return;
+  }
+  if (
+    ["回到前台", "进入后台"].includes(reason) &&
+    Date.now() - b.checked < 12000 &&
+    !b.dirty
+  )
+    return;
+  run("智能", { reason });
+}
+export function startScheduler() {
+  const network = () => {
+    online.value = navigator.onLine;
+    schedule();
+    if (online.value && config.value.online) trigger("恢复网络");
+  };
+  const visible = () => {
+    if (document.hidden) {
+      if (config.value.dirty) trigger("进入后台");
+    } else if (config.value.focus) trigger("回到前台");
+  };
+  window.addEventListener("online", network);
+  window.addEventListener("offline", network);
+  document.addEventListener("visibilitychange", visible);
+  const unwatch = watch(
+    () => [config.value.auto, config.value.minutes],
+    () => schedule(),
+  );
+  return () => {
+    stop();
+    unwatch();
+    window.removeEventListener("online", network);
+    window.removeEventListener("offline", network);
+    document.removeEventListener("visibilitychange", visible);
+  };
+}
+function log(text) {
+  const b = config.value;
+  b.log = [
+    date(Date.now()) + " · " + label.value + " · " + text,
+    ...b.log,
+  ].slice(0, 50);
+}
+async function operation(mode, { reason, form, overwrite, refId }) {
+  const b = config.value;
+  const api = client(
+    platform.value,
+    form?.repo ?? b.repo,
+    form?.token ?? secret.value,
+    form?.branch ?? b.branch,
+  );
+  const info = await api.check();
+  if (mode === "测试") {
+    status.value = "连接成功 · 私有仓库可读取";
+    return;
+  }
+  if (mode === "历史") {
+    versions.value = await api.history();
+    status.value = versions.value.length
+      ? "选择要恢复的版本"
+      : "还没有历史版本";
+    return;
+  }
+  const current = await api.read(refId);
+  if (mode === "恢复") {
+    if (
+      !current ||
+      !confirm(
+        "恢复此版本到本地？将保留上次本地备份，原远端不变，并暂停自动同步。",
+      )
+    )
+      return;
+    await replace(current.data, false);
+    b.auto = false;
+    status.value = "本地已恢复，自动同步已关闭。可手动覆盖推送以发布此版本。";
+    log("恢复历史版本");
+    return;
+  }
+  const previous = remote.value;
+  if (mode === "绑定") {
+    const changed = b.repo !== info.repo || b.branch !== info.branch;
+    if (
+      changed &&
+      b.repo &&
+      !confirm("切换数据仓库会保留本地学习记录。请确认新仓库也属于本人。")
+    )
+      return;
+    if (changed) {
+      Object.assign(b, { ...info, last: 0, sha: "", log: [], vault: null });
+      versions.value = [];
+    }
+    secret.value = form.token.trim();
+    paused.value = false;
+    attempt.value = 0;
+  }
+  remote.value = current;
+  b.checked = Date.now();
+  if (mode === "绑定" || mode === "检查") {
+    const diff =
+      fingerprint(data.value) !== fingerprint(current?.data || empty());
+    b.dirty = diff;
+    status.value = !current
+      ? b.sha
+        ? "远程文件消失，请检查后手动处理"
+        : "尚无进度，首次同步将创建 progress.json"
+      : diff
+        ? "进度不同，可智能同步"
+        : "本地与远端一致";
+    if (mode === "绑定" && b.auto && b.start) pending = "解锁后";
+    return;
+  }
+  const smart = mode === "智能";
+  if (!smart) {
+    if (previous === undefined || previous?.sha !== current?.sha) {
+      status.value = "已刷新远端信息，请核对记录数量后再次操作";
+      return;
+    }
+    if (!current && mode === "拉取") throw Error("远端尚无进度");
+    if (
+      !confirm(
+        mode +
+          "进度？" +
+          (overwrite
+            ? mode === "推送"
+              ? "将以本地覆盖云端。"
+              : "将以云端覆盖本地。"
+            : "合并双方记录。"),
+      )
+    )
+      return;
+  }
+  const local = plain(data.value);
+  const cloud = current?.data || empty();
+  const result = plan(local, current, smart ? b.sha : "");
+  const upload = smart ? result.upload : mode === "推送";
+  const download = smart
+    ? result.download
+    : mode === "拉取" || (!overwrite && result.download);
+  const target = overwrite ? (upload ? local : cloud) : result.next;
+  let sha = current?.sha || "";
+  if (upload) {
+    sha = await api.write(target, current?.sha);
+    remote.value = { sha, data: target };
+  }
+  if (download) await replace(target, !overwrite);
+  await nextTick();
+  b.sha = sha;
+  b.last = b.checked = Date.now();
+  b.dirty = fingerprint(data.value) !== fingerprint(upload ? target : cloud);
+  const action = smart ? result.action : mode;
+  status.value =
+    action === "已同步"
+      ? "已同步，无需更新"
+      : action + "完成" + (b.dirty ? "，本地仍有待同步进度" : "");
+  if (upload || download) {
+    const details = [reason || "手动", action];
+    if (upload) details.push("上传 " + summary(cloud, target));
+    if (download) details.push("下载 " + summary(local, target));
+    log(details.join(" · "));
+  }
+  if (!reason) notify(status.value);
+  else if (download) notify("已合并其他设备的学习进度");
+}
+export async function run(mode = "智能", options = {}) {
+  if (busy.value) return;
+  busy.value = true;
+  stop();
+  const { reason } = options;
+  let delay;
+  try {
+    const execute = () => operation(mode, options);
+    if (navigator.locks)
+      await navigator.locks.request("maogai-sync:" + platform.value, execute);
+    else await execute();
+    if (["智能", "推送", "拉取"].includes(mode)) {
+      paused.value = false;
+      attempt.value = 0;
+    }
+  } catch (e) {
+    const transient =
+      e instanceof TypeError ||
+      e.name === "TimeoutError" ||
+      [409, 429].includes(e.status) ||
+      e.status >= 500;
+    status.value =
+      e.name === "SyntaxError" ? "远端数据格式错误，未导入" : e.message;
+    if (!options.form && ["智能", "推送", "拉取"].includes(mode)) {
+      if (transient) {
+        delay = retryDelay(attempt.value++);
+        status.value += "，稍后重试";
+      } else {
+        paused.value = true;
+        if ([401, 403].includes(e.status)) secret.value = "";
+      }
+      log((reason || "手动") + " · 失败 · " + status.value);
+    }
+    if (!reason || !transient) notify(status.value);
+  } finally {
+    busy.value = false;
+    const queued = pending;
+    pending = null;
+    schedule(delay);
+    if (queued && !delay) trigger(queued);
+  }
+}
