@@ -57,6 +57,10 @@ export function migrate(old = {}) {
 // Session rev changes on each learning action, but never for elapsed seconds alone.
 export function fingerprint(data) {
   return JSON.stringify([
+    data.round?.id,
+    data.rule?.value,
+    data.rule?.time,
+    Object.entries(data.dismissed || {}).sort(),
     data.sessions.map((s) => [s.id, s.rev]).sort(),
     Object.keys(data.stars)
       .sort()

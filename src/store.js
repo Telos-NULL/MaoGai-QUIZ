@@ -76,6 +76,7 @@ function snapshot() {
       exam,
     } = providers[p];
     safe.providers[p] = {
+      publicApproved: providers[p].publicApproved === true,
       uncertain,
       log,
       sha,

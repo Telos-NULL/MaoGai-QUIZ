@@ -198,7 +198,6 @@ main > .panel:first-child {
   font-variant-numeric: tabular-nums;
 }
 small,
-.syncbar,
 p {
   color: var(--sub);
 }
@@ -206,14 +205,6 @@ small {
   display: block;
   font-size: 14px;
   font-weight: 400;
-}
-.syncbar {
-  padding: 8px 6px 0;
-  font-size: 14px;
-}
-.syncbar button {
-  color: var(--green);
-  padding: 7px;
 }
 .grid {
   display: grid;
@@ -552,13 +543,8 @@ a {
   .metrics b {
     font-size: 15px;
   }
-  small,
-  .syncbar {
+  small {
     font-size: 12px;
-  }
-  .syncbar {
-    gap: 4px;
-    padding: 6px 0;
   }
   .grid {
     gap: 10px;
@@ -633,12 +619,6 @@ a {
     right: -5%;
     width: 40%;
   }
-  .syncbar {
-    font-size: 11px;
-  }
-  .syncbar button {
-    font-size: 12px;
-  }
   .tile {
     padding: 12px 6px;
   }
@@ -648,21 +628,6 @@ a {
   .tile small {
     font-size: 11px;
   }
-}
-.syncbar {
-  background: var(--paper);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 13px 17px;
-  margin-top: 12px;
-  color: var(--text);
-}
-.syncbar .primary {
-  color: white;
-  padding: 10px 16px;
-}
-.cloudinfo small {
-  font-size: 12px;
 }
 .providers {
   display: grid;
@@ -697,19 +662,6 @@ button:disabled {
   }
 }
 @media (max-width: 620px) {
-  .syncbar {
-    padding: 10px;
-    gap: 4px;
-  }
-  .syncbar .primary {
-    padding: 8px 10px;
-  }
-  .syncbar > svg {
-    display: none;
-  }
-  .cloudinfo small {
-    font-size: 11px;
-  }
   .providers button {
     padding: 8px;
   }
@@ -770,10 +722,6 @@ button.stop {
   }
   .providers button svg {
     display: none;
-  }
-  .cloudinfo {
-    flex: 1;
-    min-width: 110px;
   }
 }
 
@@ -1164,5 +1112,120 @@ body {
   }
   button:active {
     transform: none;
+  }
+}
+
+.sync-shortcut {
+  position: relative;
+}
+.sync-shortcut.unsent:after,
+.sync-shortcut.problem:after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 3px;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+  background: #ef9c28;
+}
+.sync-shortcut.problem:after {
+  background: var(--red);
+}
+.synced,
+.today-row b,
+.resume {
+  color: var(--green);
+}
+.round-info {
+  color: #b6f2d4;
+  font-weight: 600;
+  margin-top: 15px;
+}
+.hero h1 {
+  margin: 3px 0 6px;
+}
+.hero h1 span {
+  font-weight: 400;
+  font-size: 0.62em;
+}
+.hero .subject {
+  max-width: 68%;
+  margin-bottom: 5px;
+}
+.coverage-track {
+  height: 5px;
+  background: #ffffff35;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 10px;
+  width: min(63%, 390px);
+}
+.coverage-track div {
+  height: 100%;
+  background: #ffcf92;
+}
+.hero .art {
+  width: 34%;
+  height: 85%;
+  top: 10%;
+}
+.today-row {
+  margin-top: 10px;
+  font-size: 15px;
+  padding-left: 5px;
+}
+.today-row button {
+  color: var(--green);
+  background: var(--tint);
+}
+.more-study {
+  padding-block: 0;
+}
+.more-study .flex {
+  padding-bottom: 15px;
+}
+.card-filters,
+.review-tabs {
+  margin-bottom: 15px;
+  gap: 5px;
+}
+.card-filters button,
+.review-tabs button {
+  font-size: 14px;
+  padding: 7px 10px;
+}
+.tiles .skipped {
+  background: #ffead2;
+  color: #8a4510;
+}
+.tiles .current {
+  outline-color: #438dea;
+}
+@media (max-width: 620px) {
+  .hero .subject {
+    font-size: 14px;
+    max-width: 63%;
+  }
+  .hero .art {
+    width: 32%;
+    right: 0;
+    top: 2%;
+  }
+  .hero .eyebrow {
+    max-width: 100%;
+  }
+  .round-info {
+    font-size: 13px;
+  }
+  .hero .coverage {
+    font-size: 13px;
+  }
+  .today-row {
+    font-size: 14px;
+  }
+  .today-row button {
+    padding: 8px 10px;
   }
 }

@@ -13,6 +13,7 @@ import {
   undo,
   replace,
 } from "./store";
+import { needsReview } from "./study";
 import { records, stats } from "./core";
 import { names, detect, repoUrl } from "./sync/platform";
 import { binding } from "./sync/plan";
@@ -86,11 +87,11 @@ const intervals = [1, 3, 5, 10, 15, 30, 60];
 function totals(d) {
   if (!d) return [];
   const r = records(d),
-    c = Object.values(stats(r));
+    c = Object.entries(stats(r));
   return [
     r.length,
     c.length,
-    c.filter((t) => t.wrong && t.streak < 3).length,
+    c.filter(([id, t]) => needsReview(d, id, t)).length,
     Object.values(d.stars).filter((s) => s.on).length,
     d.sessions.filter((s) => s.exam && s.done).length,
   ];
@@ -299,6 +300,11 @@ async function upload(e) {
         {{ label }} · {{ repoUrl(platform, b.repo) }} / {{ b.branch }}　{{
           state
         }}
+        <strong v-if="b.visibility">
+          · {{ b.visibility }}仓库{{
+            b.visibility === "公共" ? "（学习记录公开）" : ""
+          }}</strong
+        >
         <br /><strong>{{ modes[b.mode] || "等待补充令牌" }}</strong>
         {{ b.mode === "device" || b.mode === "password" ? " · 已加密保存" : ""
         }}<br />本地 {{ here[0] }} 条答题记录　远端
@@ -365,8 +371,9 @@ async function upload(e) {
                 "
                 target="_blank"
                 rel="noopener"
-                >新建私有仓库</a
-              >，建议名为 MaoGai-Data，添加 README。不要使用网页源码仓库。
+                >新建数据仓库</a
+              >，公共、私有均可。公共仓库的学习记录对外可见。建议名为
+              MaoGai-Data，添加 README。不要使用网页源码仓库。
             </li>
             <li v-if="platform === 'github'">
               <a
@@ -385,10 +392,10 @@ async function upload(e) {
                 rel="noopener"
                 >创建 Gitee 仓库级私人令牌</a
               >，仅选择自己的 MaoGai-Data
-              私有仓库。按需授权读取仓库信息、分支、提交历史及读写文件。不要授权其他项目或分享令牌。
+              数据仓库。按需授权读取仓库信息、分支、提交历史及读写文件。不要授权其他项目或分享令牌。
             </li>
             <li>
-              打开私有数据仓库首页，复制浏览器地址栏中的完整网址，粘贴到「仓库地址」。输入令牌后点击「测试连接」，确认默认分支或从列表选择其他分支，再选择凭据保存方式并绑定。
+              打开数据仓库首页，复制浏览器地址栏中的完整网址，粘贴到「仓库地址」。输入令牌后点击「测试连接」，确认默认分支或从列表选择其他分支，再选择凭据保存方式并绑定。
             </li>
           </ol>
         </details>
@@ -403,9 +410,7 @@ async function upload(e) {
             autocapitalize="none"
             inputmode="url"
         /></label>
-        <small
-          >直接粘贴个人私有数据仓库的完整网址，不要使用网页源码仓库。</small
-        >
+        <small>直接粘贴个人数据仓库的完整网址，不要使用网页源码仓库。</small>
         <label
           >分支
           <SelectMenu

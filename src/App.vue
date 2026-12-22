@@ -14,6 +14,10 @@ import {
 } from "./navigation";
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import {
+  LockKeyhole,
+  CheckCheck,
+  ListRestart,
+  Timer,
   House,
   BookOpen,
   History,
@@ -34,6 +38,16 @@ import {
   CircleHelp,
   Check,
 } from "@lucide/vue";
+import {
+  answered,
+  complete,
+  coverage,
+  daily,
+  combo,
+  dueAt,
+  needsReview,
+  strongPaper,
+} from "./study";
 import { bank, byId, chapters, types, shuffle, paper, uid } from "./core";
 import {
   data,
@@ -63,22 +77,35 @@ const modes = [
   ["专项练习", Target, "自由选题"],
   ["模拟考试", ClipboardList, "25 题 · 100 分"],
   ["背题模式", Bookmark, "直接看答案"],
-  ["每日练习", Sun, "优先未做"],
+  ["每日练习", Sun, "新题与复习"],
+  ["错题强化", BookMarked, "集中纠错"],
+  ["漏刷补齐", ListRestart, "补做跳过题"],
+  ["收藏练习", Star, "我的收藏"],
+  ["考前冲刺", Timer, "错漏与易错"],
 ];
 const syncPanel = ref(null);
 import {
   config as binding,
   bound,
-  label as providerLabel,
   busy as syncing,
   cancelSync,
   phase,
-  elapsed,
   state as syncState,
   unlocked,
   run,
   trigger,
 } from "./sync/engine";
+const success = ref(false);
+let successTimer;
+watch(
+  () => binding.value.last,
+  (t, old) => {
+    if (!t || (!old && Date.now() - t > 1500)) return;
+    success.value = true;
+    clearTimeout(successTimer);
+    successTimer = setTimeout(() => (success.value = false), 1600);
+  },
+);
 function syncNow() {
   if (syncing.value) return cancelSync();
   if (!unlocked.value) {
@@ -116,8 +143,88 @@ const custom = ref(false),
 const sessions = computed(() =>
   [...data.value.sessions].sort((a, b) => b.time - a.time),
 );
-const pending = computed(() => sessions.value.filter((s) => !s.done));
-const latest = computed(() => pending.value[0]);
+const pending = computed(() => sessions.value.filter((s) => !complete(s)));
+const recentTasks = computed(() =>
+  pending.value.filter((s) => !s.track && s.name !== "顺序练习").slice(0, 3),
+);
+const progress = computed(() => coverage(data.value, rows.value));
+const roundNo = computed(() => data.value.round?.n || 1);
+const cardFilter = ref("全部");
+const cardItems = computed(() =>
+  active.value.items
+    .map((x, i) => ({ x, i }))
+    .filter(
+      ({ x }) =>
+        cardFilter.value === "全部" ||
+        (cardFilter.value === "标记" ? x.flag : !answered(active.value, x)),
+    ),
+);
+function nextBlank() {
+  const s = active.value;
+  const start = review.value ? lookPos.value : s.pos;
+  for (let n = 1; n <= s.items.length; n++) {
+    const i = (start + n) % s.items.length;
+    if (!answered(s, s.items[i])) return jump(i);
+  }
+  notify("已全部作答");
+}
+const nextSection = computed(() => {
+  if (!active.value || data.value.round?.order) return null;
+  const last = byId[active.value.items.at(-1).id].c;
+  return progress.value.fresh.find((q) => q.c > last);
+});
+function continueSection() {
+  if (active.value.name !== "章节练习" || !nextSection.value)
+    return continueStudy();
+  create(
+    progress.value.fresh.filter((q) => q.c === nextSection.value.c),
+    "章节练习",
+  );
+}
+function continueStudy() {
+  const p = progress.value;
+  if (!p.target) return;
+  const mixed = !!data.value.round?.order;
+  const group = p.remaining.filter((q) => mixed || q.c === p.target.c);
+  const ids = new Set(group.map((q) => q.id));
+  const task = pending.value.find(
+    (s) =>
+      (s.track === roundNo.value ||
+        (!data.value.round && s.name === "顺序练习")) &&
+      s.items.some((x) => x.id === p.target.id && !x.at) &&
+      s.items.every((x) => x.at || x.skippedAt || ids.has(x.id)),
+  );
+  if (task) {
+    task.pos = task.items.findIndex((x) => x.id === p.target.id);
+    open(task);
+    return;
+  }
+  create(
+    group,
+    mixed ? "乱序学习" : chapter(p.target.c) + " · 顺序练习",
+    false,
+    null,
+    true,
+  );
+}
+async function newRound(random) {
+  if (
+    progress.value.target ||
+    !(await ask(
+      "仅重新计算本轮覆盖进度，保留历史、错题、收藏及考试成绩。",
+      "开始新一轮",
+    ))
+  )
+    return;
+  data.value.round = {
+    n: roundNo.value + 1,
+    id: uid(),
+    time: Date.now(),
+    order: random ? shuffle(bank.map((q) => q.id)) : null,
+  };
+  continueStudy();
+}
+
 const list = computed(() =>
   sessions.value.filter(
     (s) =>
@@ -125,11 +232,24 @@ const list = computed(() =>
       (historyType.value === "考试"
         ? s.exam
         : historyType.value === "未完成"
-          ? !s.done
+          ? !complete(s)
           : !s.exam),
   ),
 );
-const learned = computed(() => Object.keys(counts.value).length);
+
+const matchingTasks = computed(() =>
+  pending.value
+    .filter(
+      (s) =>
+        s.name === mode.value &&
+        (!sel.value.length ||
+          s.items.every((x) => sel.value.includes(byId[x.id].c))) &&
+        (mode.value !== "每日练习" ||
+          new Date(s.start).toDateString() ===
+            new Date(now.value).toDateString()),
+    )
+    .slice(0, 3),
+);
 const today = computed(
   () =>
     rows.value.filter(
@@ -137,15 +257,83 @@ const today = computed(
         new Date(r.at).toDateString() === new Date(now.value).toDateString(),
     ).length,
 );
-const wrong = (id) =>
-  counts.value[id]?.wrong > 0 && counts.value[id].streak < 3;
+const wrong = (id) => needsReview(data.value, id, counts.value[id]);
+const mastered = (id) =>
+  counts.value[id]?.streak >= (data.value.rule?.value || 3);
+const due = (id) => counts.value[id] && dueAt(counts.value[id]) <= now.value;
+const dueList = computed(() =>
+  bank
+    .filter((q) => due(q.id))
+    .sort((a, b) => dueAt(counts.value[a.id]) - dueAt(counts.value[b.id])),
+);
+const wrongList = computed(() => bank.filter((q) => wrong(q.id)));
+function dismiss(id) {
+  (data.value.dismissed ??= {})[id] = Date.now();
+}
+const rank = (q) =>
+  (wrong(q.id) ? 100 : 0) +
+  (progress.value.miss.has(q.id) ? 80 : 0) +
+  (due(q.id) ? 30 : 0) +
+  (counts.value[q.id]?.wrong || 0);
+const weak = computed(() =>
+  chapters
+    .map((_, i) => {
+      const list = rows.value.filter((r) => byId[r.id].c === i);
+      return {
+        i,
+        n: list.length,
+        rate: list.filter((r) => r.ok).length / (list.length || 1),
+      };
+    })
+    .filter((x) => x.n)
+    .sort((a, b) => a.rate - b.rate),
+);
+const extraModes = [
+  "未刷练习",
+  "易错强化",
+  "待巩固练习",
+  "智能复习",
+  "遗忘复习",
+  "错题消灭",
+  "薄弱章节",
+  "强化考试",
+  "限时挑战",
+  "连对挑战",
+];
+const presets = {
+  错题强化: "错题",
+  漏刷补齐: "漏刷",
+  收藏练习: "收藏",
+  未刷练习: "未刷",
+  易错强化: "易错",
+  待巩固练习: "待巩固",
+  智能复习: "到期复习",
+  遗忘复习: "到期复习",
+  错题消灭: "错题",
+  考前冲刺: "考前冲刺",
+};
+const retries = computed(() => {
+  const s = active.value;
+  const select = (fn) => s.items.filter(fn).map((x) => byId[x.id]);
+  return [
+    ["重练错题", select((x) => answered(s, x) && x.pick !== byId[x.id].a)],
+    ["补刷未答", select((x) => !answered(s, x))],
+    ["练习标记", select((x) => x.flag)],
+  ];
+});
 const star = (id) => data.value.stars[id]?.on;
 function toggle(id) {
   data.value.stars[id] = { on: !star(id), time: Date.now() };
 }
 const allFilters = [
   "全部",
-  "未做",
+  "未刷",
+  "漏刷",
+  "历史错题",
+  "当前答错",
+  "待巩固",
+  "到期复习",
+  "考前冲刺",
   "错题",
   "易错",
   "收藏",
@@ -160,11 +348,19 @@ const pool = computed(() =>
       (kind.value === "全部" || q.k === kind.value) &&
       {
         全部: true,
-        未做: !t,
+        未刷: !progress.value.done[q.id] && !progress.value.miss.has(q.id),
+        漏刷: progress.value.miss.has(q.id),
+        历史错题: !!t?.wrong,
+        当前答错: t?.streak === 0,
+        待巩固: wrong(q.id) && t.streak > 0,
+        到期复习: filter.value === "到期复习" && due(q.id),
+        考前冲刺:
+          filter.value === "考前冲刺" &&
+          (wrong(q.id) || progress.value.miss.has(q.id) || due(q.id)),
         错题: wrong(q.id),
         易错: wrong(q.id) && t.wrong >= 3,
         收藏: star(q.id),
-        已掌握: t?.streak >= 3,
+        已掌握: mastered(q.id),
         非全选多选: q.k === "多选" && q.a !== "ABCD",
       }[filter.value] &&
       (!query.value ||
@@ -174,8 +370,21 @@ const pool = computed(() =>
     );
   }),
 );
+const candidates = computed(() => {
+  const qs = pool.value;
+  if (
+    mode.value === "章节练习" &&
+    filter.value === "全部" &&
+    !limit.value &&
+    kind.value === "全部"
+  ) {
+    const rest = qs.filter((q) => !progress.value.done[q.id]);
+    if (rest.length) return rest;
+  }
+  return qs;
+});
 const visible = ref(30);
-watch(pool, () => (visible.value = 30));
+watch([kind, filter, sel, query], () => (visible.value = 30), { deep: true });
 const item = computed(
     () => active.value?.items[review.value ? lookPos.value : active.value.pos],
   ),
@@ -187,13 +396,12 @@ const shown = computed(
     reveal.value ||
     (!active.value?.exam && item.value?.at),
 );
-const exam = computed(() => mode.value === "模拟考试");
+const exam = computed(() => ["模拟考试", "强化考试"].includes(mode.value));
 const remaining = computed(() =>
   Math.max(0, Math.ceil((active.value?.until - now.value) / 1000)),
 );
 const chapter = (i) => (i ? "第" + "一二三四五六七八"[i - 1] + "章" : "导论");
-const count = (s) =>
-  s.items.filter((x) => (s.read ? x.seen : x.at || (x.pick && s.exam))).length;
+const count = (s) => s.items.filter((x) => answered(s, x)).length;
 const right = (s) =>
   s.items.filter((x) => x.at && x.pick === byId[x.id].a).length;
 const marks = (s) =>
@@ -255,8 +463,8 @@ async function restore(state) {
   for (const [k, r] of Object.entries(fields)) r.value = state[k];
   if (["练习", "结果"].includes(page.value)) {
     if (!session) page.value = "历史";
-    else if (session.done && !review.value) page.value = "结果";
-    else if (!session.done) {
+    else if (complete(session) && !review.value) page.value = "结果";
+    else if (!complete(session)) {
       review.value = false;
       page.value = "练习";
     }
@@ -295,25 +503,53 @@ function setup(m, i) {
   minutes.value = 30;
   limit.value = m === "每日练习" ? prefs.value.goal : m === "随机练习" ? 30 : 0;
   if (i != null) sel.value = [i];
+  if (presets[m]) filter.value = presets[m];
+  if (m === "薄弱章节" && weak.value.length) sel.value = [weak.value[0].i];
+  if (m === "限时挑战") minutes.value = 5;
+  if (m === "考前冲刺") limit.value = 30;
 }
 function start() {
   try {
-    let qs = pool.value;
+    let qs = [...candidates.value];
+    if (!exam.value && (!Number.isInteger(limit.value) || limit.value < 0))
+      throw Error("请填写有效题量");
     if (exam.value) {
+      if (
+        nums.value.some((n) => !Number.isSafeInteger(n) || n < 0) ||
+        !nums.value.some(Boolean)
+      )
+        throw Error("请填写有效题量");
       if (
         !Number.isInteger(minutes.value) ||
         minutes.value < 1 ||
         points.value.some((n) => !(n > 0))
       )
         throw Error("请填写有效时长和分值");
-      qs = paper(qs, nums.value);
+      qs =
+        mode.value === "强化考试"
+          ? strongPaper(qs, nums.value, rank)
+          : paper(qs, nums.value);
     } else {
       if (["随机练习", "每日练习", "专项练习"].includes(mode.value))
         qs = shuffle(qs);
       if (mode.value === "每日练习")
+        qs = daily(qs, limit.value || qs.length, progress.value, due, wrong);
+      if (["错题强化", "易错强化", "考前冲刺"].includes(mode.value))
+        qs.sort((a, b) => rank(b) - rank(a));
+      if (mode.value === "智能复习")
         qs.sort(
-          (a, b) => Number(!!counts.value[a.id]) - Number(!!counts.value[b.id]),
+          (a, b) => dueAt(counts.value[a.id]) - dueAt(counts.value[b.id]),
         );
+      if (mode.value === "遗忘复习")
+        qs.sort((a, b) => counts.value[a.id].last - counts.value[b.id].last);
+      if (["连对挑战", "限时挑战"].includes(mode.value)) qs = shuffle(qs);
+      if (
+        mode.value === "限时挑战" &&
+        (!Number.isInteger(minutes.value) ||
+          minutes.value < 1 ||
+          minutes.value > 1440)
+      )
+        throw Error("限时范围为 1 至 1440 分钟");
       if (limit.value) qs = qs.slice(0, Math.max(0, limit.value));
     }
     create(qs, mode.value, exam.value);
@@ -321,7 +557,7 @@ function start() {
     notify(e.message);
   }
 }
-function create(qs, name, isExam = false, source = null) {
+function create(qs, name, isExam = false, source = null, track = false) {
   if (layer.value || page.value === "练习") return;
   if (!qs.length) return notify("当前范围没有可练习的题目");
   const time = Date.now(),
@@ -336,6 +572,9 @@ function create(qs, name, isExam = false, source = null) {
     pos: 0,
     name,
     exam: isExam,
+    track: track ? roundNo.value : 0,
+    timed: name === "限时挑战",
+    eliminate: name === "错题消灭",
     read: name === "背题模式",
     mins,
     until: time + mins * 60000,
@@ -368,11 +607,12 @@ function touch(s = active.value) {
   s.rev = uid();
 }
 function open(s, look = false) {
-  if (!go(s.done && !look ? "结果" : "练习")) return;
+  cardFilter.value = "全部";
+  if (!go(complete(s) && !look ? "结果" : "练习")) return;
   active.value = s;
   review.value = look;
   lastTick = now.value = Date.now();
-  if (s.done && !look) return;
+  if (complete(s) && !look) return;
   if (look) {
     lookPos.value = 0;
     return;
@@ -390,6 +630,12 @@ function jump(i) {
   card.value = false;
   if (review.value) lookPos.value = i;
   else {
+    const s = active.value;
+    if (!s.read && !s.exam && i !== s.pos) {
+      const end = i > s.pos ? i : s.pos + 1;
+      for (let j = s.pos; j < end; j++)
+        if (!s.items[j].at) s.items[j].skippedAt = Date.now();
+    }
     active.value.pos = i;
     touch();
     if (active.value.read) item.value.seen = true;
@@ -397,7 +643,11 @@ function jump(i) {
   window.scrollTo(0, 0);
 }
 function choose(k) {
-  if (active.value.exam && Date.now() >= active.value.until && !review.value) {
+  if (
+    (active.value.exam || active.value.timed) &&
+    Date.now() >= active.value.until &&
+    !review.value
+  ) {
     finish(active.value, true);
     return;
   }
@@ -413,17 +663,23 @@ function choose(k) {
 }
 function submit() {
   if (shown.value || active.value.exam || !item.value.pick) return;
+  if (active.value.timed && Date.now() >= active.value.until)
+    return finish(active.value, true);
   item.value.event = uid();
   item.value.at = Date.now();
   touch();
   if (prefs.value.auto && item.value.pick === q.value.a)
-    autoTimer = setTimeout(() => jump(active.value.pos + 1), 750);
+    autoTimer = setTimeout(() => {
+      if (active.value.track && complete(active.value)) finish(active.value);
+      else jump(active.value.pos + 1);
+    }, 750);
 }
 async function finish(s, timeout = false) {
   if (s.done) return;
   const n = s.items.length - count(s);
   if (
     !timeout &&
+    !(s.track && !n) &&
     !(await ask(
       (n ? "还有 " + n + " 道未完成。" : "") +
         (s.exam ? "确认交卷？" : "结束本次练习？"),
@@ -433,7 +689,12 @@ async function finish(s, timeout = false) {
   )
     return;
   if (s.done) return;
-  const end = Math.min(Date.now(), s.exam ? s.until : Infinity);
+  const end = Math.min(Date.now(), s.exam || s.timed ? s.until : Infinity);
+  // Ending a chapter early does not mean the user visited all later questions.
+  if (!s.exam && !s.read)
+    for (const [i, x] of s.items.entries())
+      if (!x.at && (i === s.pos || x.pick || x.skippedAt)) x.skippedAt = end;
+  if (s.timed) s.seconds = (end - s.start) / 1000;
   if (s.exam) {
     for (const x of s.items) {
       x.at = end;
@@ -449,7 +710,7 @@ async function finish(s, timeout = false) {
   }
   if (s.exam ? binding.value.exam : binding.value.practice)
     trigger(s.exam ? "考试交卷" : "练习结束");
-  if (timeout) notify("考试时间已到，已自动交卷");
+  if (timeout) notify(s.exam ? "考试时间已到，已自动交卷" : "挑战时间已到");
 }
 function tick() {
   const t = Date.now();
@@ -462,7 +723,8 @@ function tick() {
     active.value.seconds += Math.min(2, (t - lastTick) / 1000);
   }
   lastTick = now.value = t;
-  for (const s of pending.value) if (s.exam && s.until <= t) finish(s, true);
+  for (const s of pending.value)
+    if ((s.exam || s.timed) && s.until <= t) finish(s, true);
 }
 function key(e) {
   if (layer.value) {
@@ -496,6 +758,10 @@ function key(e) {
   if (e.key.toLowerCase() === "f") toggle(q.value.id);
   if (i >= 0 || /^[1-4]$/.test(e.key))
     choose(item.value.order[i >= 0 ? i : Number(e.key) - 1]);
+}
+function retryEliminate() {
+  const left = retries.value.slice(0, 2).flatMap((x) => x[1]);
+  create(shuffle(left), "错题消灭");
 }
 function showGuide() {
   clearTimeout(autoTimer);
@@ -548,6 +814,7 @@ onMounted(async () => {
   window.addEventListener("keydown", key);
 });
 onUnmounted(() => {
+  clearTimeout(successTimer);
   stopNavigation?.();
   clearInterval(interval);
   window.removeEventListener("keydown", key);
@@ -606,11 +873,25 @@ const recent = computed(() =>
               aria-hidden="true"
             /></button
           ><button
+            class="sync-shortcut"
+            :class="{
+              problem:
+                bound &&
+                ['需要处理', '等待重试', '写入待确认', '离线模式'].includes(
+                  syncState,
+                ),
+              unsent: bound && binding.dirty && !syncing,
+            }"
             @click="syncNow"
             :title="syncing ? '停止同步 · ' + phase : '智能同步 · ' + syncState"
             :aria-label="syncing ? '停止同步' : bound ? '智能同步' : '同步'"
           >
-            <span v-if="syncing">■</span><RefreshCw v-else />
+            <RefreshCw v-if="syncing" class="spinning" /><LockKeyhole
+              v-else-if="bound && !unlocked"
+            /><CheckCheck
+              v-else-if="success && bound"
+              class="synced"
+            /><RefreshCw v-else />
             <span class="wide">{{
               syncing ? "停止同步" : bound ? "智能同步" : "同步"
             }}</span>
@@ -625,28 +906,63 @@ const recent = computed(() =>
     >
       <template v-if="page === '首页'">
         <div class="hero">
-          <div class="eyebrow">
-            毛泽东思想和中国特色社会主义理论体系概论　·　2023 版
+          <div class="eyebrow">毛概 · 2023 版　/　9 个章节</div>
+          <div class="round-info">
+            第 {{ roundNo }} 轮 · {{ data.round?.order ? "乱序" : "顺序" }}学习
           </div>
-          <h1>{{ latest ? "继续上次练习" : "从导论开始学习" }}</h1>
-          <div>
-            {{
-              latest
-                ? latest.name +
-                  "　" +
-                  count(latest) +
-                  " / " +
-                  latest.items.length +
-                  " 题"
-                : "9 个章节　·　960 道题目"
-            }}
-          </div>
-          <button
-            class="orange"
-            @click="latest ? open(latest) : create(bank, '顺序练习')"
-          >
-            {{ latest ? "继续练习" : "开始顺序练习" }}<ArrowRight />
-          </button>
+          <template v-if="progress.target">
+            <h1>
+              {{
+                !progress.fresh.length ? "补齐漏刷" : chapter(progress.target.c)
+              }}
+              <span>· 原题 {{ progress.target.n }}</span>
+            </h1>
+            <div v-if="progress.target.c" class="subject">
+              {{ chapters[progress.target.c] }}
+            </div>
+            <div class="coverage">
+              本章 {{ progress.parts[progress.target.c].count }} /
+              {{ progress.parts[progress.target.c].size }}　全库
+              {{ progress.total }} / 960
+            </div>
+            <div class="coverage-track">
+              <div
+                :style="{ width: (progress.total / bank.length) * 100 + '%' }"
+              ></div>
+            </div>
+            <button class="orange" @click="continueStudy">
+              {{
+                !progress.fresh.length
+                  ? "补齐漏刷"
+                  : progress.total || progress.miss.size
+                    ? "继续刷题"
+                    : "开始顺序练习"
+              }}<ArrowRight />
+            </button>
+          </template>
+          <template v-else>
+            <h1>第 {{ roundNo }} 轮已完成</h1>
+            <div>
+              960 / 960　正确率
+              {{
+                pct(
+                  progress.current.filter((x) => x.ok).length,
+                  progress.current.length,
+                )
+              }}
+            </div>
+            <div>
+              累计学习
+              {{ duration(sessions.reduce((n, s) => n + (s.seconds || 0), 0)) }}
+            </div>
+            <div class="flex">
+              <button class="orange" @click="newRound(false)">
+                下一轮 · 顺序</button
+              ><button class="orange" @click="newRound(true)">
+                下一轮 · 乱序
+              </button>
+            </div>
+          </template>
           <svg class="art" viewBox="0 0 340 220" aria-hidden="true">
             <circle cx="181" cy="114" r="92" fill="#ffffff0c" />
             <circle
@@ -688,46 +1004,20 @@ const recent = computed(() =>
         <div class="metrics panel">
           <div
             v-for="[label, v] in [
-              ['学习进度', learned + ' / 960'],
+              ['学习进度', progress.total + ' / 960'],
               ['累计正确率', pct(rows.filter((r) => r.ok).length, rows.length)],
-              ['今日答题', today + ' / ' + prefs.goal],
-              ['待复习', bank.filter((q) => wrong(q.id)).length + ' 题'],
+              ['待纠错', wrongList.length + ' 题'],
+              ['本轮漏刷', progress.miss.size + ' 题'],
             ]"
           >
             <small>{{ label }}</small><b>{{ v }}</b>
           </div>
         </div>
-        <div class="flex syncbar">
-          <Cloud />
-          <div class="cloudinfo">
-            {{
-              bound
-                ? providerLabel + " · " + syncState
-                : "进度自动保存在此浏览器"
-            }}
-            <small v-if="syncing">{{ phase }} · {{ elapsed }} 秒</small
-            ><small v-else-if="bound"
-              >{{
-                binding.last
-                  ? "上次 " + date(binding.last).split(" ").at(-1)
-                  : "尚未同步"
-              }}
-              ·
-              {{
-                binding.auto ? "每 " + binding.minutes + " 分钟" : "手动"
-              }}</small
-            >
-          </div>
-          <button class="end primary" @click="syncNow">
-            <span v-if="syncing">■ 停止同步</span
-            ><template v-else
-              ><RefreshCw v-if="bound" />{{
-                !bound ? "绑定云端" : !unlocked ? "解锁同步" : "智能同步"
-              }}</template
-            >
-          </button>
-          <button title="同步设置" aria-label="同步设置" @click="go('同步')">
-            <Settings2 />
+        <div class="today-row flex">
+          <span
+            >今日已答 <b>{{ today }} / {{ prefs.goal }}</b></span
+          ><button class="end" @click="setup('智能复习')">
+            到期复习 · {{ dueList.length }} <ChevronRight />
           </button>
         </div>
         <h2>练习方式</h2>
@@ -744,7 +1034,35 @@ const recent = computed(() =>
             <ChevronRight class="end" />
           </button>
         </div>
+        <details class="more-study panel">
+          <summary>更多练习与挑战</summary>
+          <div class="flex">
+            <button v-for="m in extraModes" @click="setup(m)">{{ m }}</button>
+          </div>
+        </details>
+        <template v-if="recentTasks.length">
+          <h2>最近练习</h2>
+          <div class="panel">
+            <button
+              class="line resume"
+              v-for="s in recentTasks"
+              @click="open(s)"
+            >
+              <span>{{ s.name }}</span><small>{{
+                s.exam || s.timed
+                  ? duration(Math.max(0, (s.until - now) / 1000))
+                  : count(s) + " / " + s.items.length
+              }}</small
+              >继续<ChevronRight />
+            </button>
+          </div>
+        </template>
         <h2>章节进度</h2>
+        <small
+          >本轮未刷 {{ progress.fresh.length }} 题 · 漏刷
+          {{ progress.miss.size }} 题 · 已刷
+          {{ pct(progress.total, bank.length) }}</small
+        >
         <div class="panel">
           <button
             class="line"
@@ -753,11 +1071,11 @@ const recent = computed(() =>
           >
             <small>{{ chapter(i) }}</small><span>{{ i ? c : "导论" }}</span
             ><progress
-              :value="bank.filter((x) => x.c === i && counts[x.id]).length"
-              :max="bank.filter((x) => x.c === i).length"
+              :value="progress.parts[i].count"
+              :max="progress.parts[i].size"
             /><small
-              >{{ bank.filter((x) => x.c === i && counts[x.id]).length }} /
-              {{ bank.filter((x) => x.c === i).length }}</small
+              >{{ progress.parts[i].count }} /
+              {{ progress.parts[i].size }}</small
             ><ChevronRight />
           </button>
         </div>
@@ -767,6 +1085,85 @@ const recent = computed(() =>
           <h2>
             {{ page === "组卷" ? mode : page + " · " + pool.length + " 题" }}
           </h2>
+          <template v-if="page === '错题'">
+            <div class="flex review-tabs">
+              <button
+                v-for="f in [
+                  '错题',
+                  '当前答错',
+                  '待巩固',
+                  '易错',
+                  '历史错题',
+                  '漏刷',
+                  '已掌握',
+                ]"
+                :class="{ selected: filter === f }"
+                @click="filter = f"
+              >
+                {{ f }}
+              </button>
+            </div>
+            <small
+              >错题 {{ wrongList.length }} · 本轮漏刷 {{ progress.miss.size }} ·
+              已掌握 {{ bank.filter((q) => mastered(q.id)).length }}</small
+            >
+            <details>
+              <summary>按章节查看</summary>
+              <button
+                class="line"
+                v-for="(c, i) in chapters"
+                @click="sel = [i]"
+              >
+                {{ chapter(i)
+                }}<small class="end"
+                  >错题 {{ wrongList.filter((q) => q.c === i).length }} · 漏刷
+                  {{ progress.parts[i].miss }}</small
+                >
+              </button>
+            </details>
+          </template>
+          <template v-if="page === '组卷'">
+            <small v-if="presets[mode]">符合条件 {{ pool.length }} 题</small>
+            <p v-if="mode === '智能复习' || mode === '遗忘复习'">
+              答错 10 分钟后复习，连续答对后间隔 1、3、7、15、30 天。{{
+                mode === "智能复习" ? "到期最久优先。" : "最久未练优先。"
+              }}
+            </p>
+            <p v-if="mode === '每日练习'">
+              约 50% 新题、30% 到期复习、20% 错题，数量不足自动补齐。
+            </p>
+            <p v-if="mode === '错题消灭'">
+              结束每一轮后，可继续强化错题和未答题，直到本次题单全部答对。
+            </p>
+            <p v-if="mode === '薄弱章节'">
+              {{
+                weak.length
+                  ? "优先选中正确率最低的章节，当前为 " +
+                    chapter(weak[0].i) +
+                    " · " +
+                    Math.round(weak[0].rate * 100) +
+                    "%"
+                  : "尚无答题记录，可手动选择章节"
+              }}
+            </p>
+            <p v-if="mode === '章节练习'">
+              整章练习优先补齐本轮未完成题目。全章已完成后可以重新练习。
+            </p>
+            <label v-if="mode === '限时挑战'"
+              >挑战时长
+              <input
+                type="number"
+                min="1"
+                max="1440"
+                v-model.number="minutes"
+              />
+              分钟</label
+            >
+            <button v-for="s in matchingTasks" class="line" @click="open(s)">
+              继续已有任务 · {{ date(s.start) }} · {{ count(s) }} /
+              {{ s.items.length }}
+            </button>
+          </template>
           <template v-if="page !== '组卷'"
             ><input
               v-model="query"
@@ -826,6 +1223,7 @@ const recent = computed(() =>
               "
             />
             <SelectMenu
+              v-if="page !== '组卷' || !presets[mode]"
               title="题目筛选"
               v-model="filter"
               :options="allFilters"
@@ -835,20 +1233,29 @@ const recent = computed(() =>
               为全部</label
             >
           </div>
+          <small v-if="!pool.length">当前范围没有符合条件的题目。</small>
           <label
             ><input type="checkbox" v-model="prefs.random" />
             打乱选择题选项</label
           >
           <button
             class="primary"
-            @click="page === '组卷' ? start() : create(pool, page + '练习')"
+            :disabled="!pool.length"
+            @click="
+              page === '组卷'
+                ? start()
+                : create(
+                    pool,
+                    page === '错题' ? filter + '练习' : page + '练习',
+                  )
+            "
           >
             开始{{ page === "组卷" && exam ? "考试" : "练习" }} ·
             {{
               page === "组卷"
                 ? exam
                   ? nums.reduce((a, b) => a + b, 0)
-                  : Math.min(limit || pool.length, pool.length)
+                  : Math.min(limit || candidates.length, candidates.length)
                 : pool.length
             }}
             题 <ArrowRight />
@@ -874,6 +1281,17 @@ const recent = computed(() =>
               <p v-for="(v, k) in x.o">{{ k }}　{{ v }}</p>
               <b>答案　{{ x.k === "判断" ? x.o[x.a] : x.a }}</b>
             </details>
+            <small v-if="page === '错题' && counts[x.id]"
+              >答错 {{ counts[x.id].wrong }} 次 · 连对
+              {{ counts[x.id].streak }} 次 · 下次复习
+              {{ date(dueAt(counts[x.id])) }}</small
+            >
+            <button
+              v-if="page === '错题' && wrong(x.id)"
+              @click="dismiss(x.id)"
+            >
+              移出错题本
+            </button>
             <button @click="create([x], '单题练习')">练习本题</button>
           </div>
           <button v-if="pool.length > visible" @click="visible += 30">
@@ -888,7 +1306,7 @@ const recent = computed(() =>
           ><strong
             class="end"
             :class="{ red: remaining <= 300 }"
-            v-if="active.exam && !review"
+            v-if="(active.exam || active.timed) && !review"
             >{{ duration(remaining) }}</strong
           ><button v-if="!review" @click="finish(active)">
             {{ active.exam ? "交卷" : "结束练习" }}
@@ -896,6 +1314,9 @@ const recent = computed(() =>
         </div>
         <div class="exercise">
           <div class="panel">
+            <p v-if="active.name === '连对挑战'">
+              当前连对 {{ combo(active).run }} · 最佳 {{ combo(active).best }}
+            </p>
             <div class="flex">
               <small>{{ chapter(q.c) }} · 原题 {{ q.n }}　{{ q.k }}题</small
               ><button class="end" @click="toggle(q.id)">
@@ -933,7 +1354,7 @@ const recent = computed(() =>
               {{
                 active.read
                   ? "背题"
-                  : !item.at
+                  : !answered(active, item)
                     ? "未作答"
                     : item.pick === q.a
                       ? "回答正确"
@@ -975,17 +1396,40 @@ const recent = computed(() =>
               关闭
             </button>
             <h3>答题卡 · {{ count(active) }} / {{ active.items.length }}</h3>
+            <div class="flex card-filters">
+              <button
+                v-for="f in ['全部', '未答', '标记']"
+                @click="cardFilter = f"
+                :class="{ selected: cardFilter === f }"
+              >
+                {{ f }}
+              </button>
+              <button
+                @click="
+                  jump(active.items.findIndex((x) => !answered(active, x)))
+                "
+                :disabled="count(active) === active.items.length"
+              >
+                首道未答
+              </button>
+              <button @click="nextBlank">下一未答</button>
+            </div>
             <div class="tiles">
               <button
-                v-for="(x, i) in active.items"
+                v-for="{ x, i } in cardItems"
+                :key="i"
                 :class="{
                   marked: x.flag,
+                  skipped: !answered(active, x) && (x.skippedAt || active.done),
                   current: i === (review ? lookPos : active.pos),
                   selected: active.exam && !review ? x.pick : x.seen,
                   correct:
                     (!active.exam || review) && x.at && x.pick === byId[x.id].a,
                   bad:
-                    (!active.exam || review) && x.at && x.pick !== byId[x.id].a,
+                    (!active.exam || review) &&
+                    x.at &&
+                    x.pick &&
+                    x.pick !== byId[x.id].a,
                 }"
                 @click="jump(i)"
               >
@@ -1007,38 +1451,85 @@ const recent = computed(() =>
                   : "练习完成"
             }}
           </h1>
+          <p
+            v-if="
+              (active.track || active.name === '章节练习') &&
+              !data.round?.order &&
+              active.items.every(
+                (x) => byId[x.id].c === byId[active.items[0].id].c,
+              )
+            "
+          >
+            {{ chapter(byId[active.items[0].id].c) }} · 本章已刷
+            {{ progress.parts[byId[active.items[0].id].c].count }} /
+            {{ progress.parts[byId[active.items[0].id].c].size }} · 本章漏刷
+            {{ progress.parts[byId[active.items[0].id].c].miss }}
+          </p>
           <p v-if="active.read">
             已阅读 {{ count(active) }} / {{ active.items.length }} 题
           </p>
           <p v-else>
             用时 {{ duration(active.seconds) }}　共
-            {{ active.items.length }} 题　已答
-            {{ active.items.filter((x) => x.pick).length }}　答对
-            {{ right(active) }}
+            {{ active.items.length }} 题　已答 {{ count(active) }}　答对
+            {{ right(active) }}　答错 {{ count(active) - right(active) }}　未答
+            {{ active.items.length - count(active) }}<br />
+            作答率 {{ pct(count(active), active.items.length) }}　已答正确率
+            {{ pct(right(active), count(active)) }}
+            <span v-if="active.name === '连对挑战'"
+              >　最高连对 {{ combo(active).best }}</span
+            >
           </p>
           <p v-if="!active.read" v-for="k in types">
             {{ k }}　{{
               active.items.filter(
-                (x) => byId[x.id].k === k && x.pick === byId[x.id].a,
+                (x) =>
+                  byId[x.id].k === k &&
+                  answered(active, x) &&
+                  x.pick === byId[x.id].a,
               ).length
             }}
             / {{ active.items.filter((x) => byId[x.id].k === k).length }}
           </p>
           <div class="flex">
-            <button class="primary" @click="open(active, true)">完整回顾</button
-            ><button
-              v-if="!active.read"
-              @click="
-                create(
-                  active.items
-                    .filter((x) => x.pick !== byId[x.id].a)
-                    .map((x) => byId[x.id]),
-                  '错题重练',
-                )
-              "
-            >
-              重练错题和未答题</button
-            ><button
+            <button class="primary" @click="open(active, true)">
+              完整回顾
+            </button>
+            <template v-if="!active.read">
+              <template v-for="[label, qs] in retries">
+                <button v-if="qs.length" @click="create(qs, label)">
+                  {{ label }} · {{ qs.length }}
+                </button>
+              </template>
+              <template v-if="active.eliminate">
+                <button
+                  v-if="right(active) < active.items.length"
+                  @click="retryEliminate"
+                >
+                  继续消灭剩余题</button
+                ><strong v-else>本次错题已全部答对</strong>
+              </template>
+              <button
+                v-if="
+                  (active.track || active.name === '章节练习') &&
+                  progress.target
+                "
+                @click="continueSection"
+              >
+                {{
+                  !progress.fresh.length
+                    ? "补齐漏刷"
+                    : (
+                          active.name === "章节练习"
+                            ? !!nextSection
+                            : !data.round?.order &&
+                              progress.target.c > byId[active.items.at(-1).id].c
+                        )
+                      ? "继续下一章"
+                      : "继续刷题"
+                }}
+              </button>
+            </template>
+            <button
               @click="
                 create(
                   active.items.map((x) => byId[x.id]),
@@ -1078,7 +1569,7 @@ const recent = computed(() =>
               ><span
                 v-if="sessions.some((t) => t.id === s.id && t.rev !== s.rev)"
                 >分歧版本 · </span
-              >{{ s.name }} {{ s.done ? "" : "· 未完成" }}</strong
+              >{{ s.name }} {{ complete(s) ? "" : "· 未完成" }}</strong
             ><small
               >{{ date(s.start) }} · {{ duration(s.seconds) }} ·
               {{ count(s) }} / {{ s.items.length }} 题</small
@@ -1096,8 +1587,9 @@ const recent = computed(() =>
         <div class="panel">
           <h2>学习统计</h2>
           <p>
-            累计 {{ rows.length }} 次答题　已掌握
-            {{ Object.values(counts).filter((t) => t.streak >= 3).length }}
+            累计已刷 {{ Object.keys(counts).length }} / 960　累计
+            {{ rows.length }} 次答题　已掌握
+            {{ bank.filter((q) => mastered(q.id)).length }}
             题　考试 {{ exams.length }} 次
           </p>
           <p v-if="exams.length">
@@ -1170,6 +1662,24 @@ const recent = computed(() =>
             ><input type="checkbox" v-model="prefs.auto" />
             答对后自动下一题</label
           >
+          <h3>错题移出规则</h3>
+          <SelectMenu
+            title="错题移出规则"
+            :options="
+              [1, 2, 3, 5, 0].map((value) => ({
+                value,
+                label: value ? '连续答对 ' + value + ' 次' : '仅手动移出',
+              }))
+            "
+            :model-value="data.rule?.value ?? 3"
+            @update:model-value="
+              (value) => (data.rule = { value, time: Date.now() })
+            "
+          />
+          <small
+            >移出后保留历史，再次答错会重新加入。手动模式下连续答对 3
+            次标记掌握。</small
+          >
           <h3>外观设置</h3>
           <div class="theme-modes" role="group" aria-label="主题模式">
             <button
@@ -1218,8 +1728,7 @@ const recent = computed(() =>
           ><History class="big" />
           <h2>随时回来，接着练习</h2>
           <p>
-            答题进度自动保存在当前浏览器。「历史」里可以继续未完成的任务，或回顾每次考试。错题连续答对
-            3 次后自动移出。
+            答题进度自动保存在当前浏览器。「历史」里可以继续未完成的任务，或回顾每次考试。首页按本轮进度续刷，跳过的题可在漏刷补齐中练习。
           </p>
           <p>清除网站数据会丢失本地进度。可在「我的」中导出备份。</p></template
         >
@@ -1229,7 +1738,8 @@ const recent = computed(() =>
           <p>
             推荐使用 Gitee
             仓库级私人令牌，仅授权个人数据仓库。个人设备可选择「记住此设备」，下次打开自动解锁。默认每
-            5 分钟自动合并进度，离开前也可以点首页的「智能同步」。
+            5
+            分钟自动合并进度，也可以点右上角同步。公共仓库中的学习记录对外可见。
           </p>
           <div class="flex">
             <button @click="setupCloud('gitee')">Gitee · 推荐</button>

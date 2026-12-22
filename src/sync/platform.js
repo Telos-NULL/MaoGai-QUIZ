@@ -22,7 +22,7 @@ export function repoPath(platform, input) {
       "请粘贴仓库首页的完整 HTTPS 地址，不要包含分支、文件路径或令牌",
     );
   if (/^zzzccchhh\/maogai-quiz$/i.test(repo))
-    throw Error("请使用独立的私有数据仓库，不能绑定网页源码仓库");
+    throw Error("请使用独立的数据仓库，不能绑定网页源码仓库");
   return repo;
 }
 export function repoUrl(platform, input) {
@@ -53,7 +53,7 @@ export function client(platform, input, token, branch = "", task = {}) {
     const step = writing
       ? "上传 progress.json"
       : !suffix
-        ? "验证私有仓库"
+        ? "验证仓库"
         : suffix.startsWith("/branches")
           ? "检查分支"
           : suffix.startsWith("/commits")
@@ -91,7 +91,9 @@ export function client(platform, input, token, branch = "", task = {}) {
         Error(
           {
             401: "令牌无效或已过期",
-            403: "权限不足或访问频率受限",
+            403: writing
+              ? "写入被拒绝，请检查仓库文件写权限、分支保护或访问频率"
+              : "权限不足或访问频率受限",
             404: "仓库、分支或版本不存在，请检查授权",
             409: "远程版本已变化，请重新同步",
             422: "文件版本或分支有变，请重新检查",
@@ -140,11 +142,15 @@ export function client(platform, input, token, branch = "", task = {}) {
         e.message = "找不到仓库或令牌无权访问，请核对仓库地址及授权范围";
       throw e;
     }
-    if (info.private !== true)
-      throw Error("请使用私有数据仓库，避免公开学习记录");
+    if (typeof info.private !== "boolean")
+      throw Error("无法确认仓库可见性，已停止同步");
     if (!/^[1-9]\d*$/.test(String(info.id)))
       throw Error("无法核对仓库 ID，已停止同步");
-    const result = { repo, repositoryId: String(info.id) };
+    const result = {
+      repo,
+      visibility: info.private ? "私有" : "公共",
+      repositoryId: String(info.id),
+    };
     const preferred = info.default_branch;
     branch = branch.trim() || preferred || "";
     // Only enumerate all branches during discovery, not on each scheduled sync.

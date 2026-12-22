@@ -50,6 +50,35 @@ export function validate(data) {
     typeof data.stars !== "object"
   )
     fail();
+  const r = data.round;
+  if (
+    r &&
+    (!Number.isSafeInteger(r.n) ||
+      r.n < 2 ||
+      !Number.isFinite(r.time) ||
+      typeof r.id !== "string" ||
+      (r.order != null &&
+        (!Array.isArray(r.order) ||
+          r.order.length !== bank.length ||
+          new Set(r.order).size !== bank.length ||
+          r.order.some(
+            (id) => typeof id !== "string" || !Object.hasOwn(byId, id),
+          ))))
+  )
+    fail();
+  if (
+    data.rule &&
+    (!Number.isFinite(data.rule.time) ||
+      ![0, 1, 2, 3, 5].includes(data.rule.value))
+  )
+    fail();
+  if (
+    data.dismissed &&
+    Object.entries(data.dismissed).some(
+      ([id, t]) => !Object.hasOwn(byId, id) || !Number.isFinite(t),
+    )
+  )
+    fail();
   for (const [id, s] of Object.entries(data.stars))
     if (
       !Object.hasOwn(byId, id) ||
@@ -73,7 +102,7 @@ export function validate(data) {
     )
       fail();
     if (
-      s.exam &&
+      (s.exam || s.timed) &&
       (!Number.isFinite(s.until) ||
         !Array.isArray(s.points) ||
         s.points.length !== 3 ||
@@ -89,6 +118,7 @@ export function validate(data) {
         typeof x.pick !== "string" ||
         !/^[ABCD]*$/.test(x.pick) ||
         !x.event ||
+        (x.skippedAt != null && !Number.isFinite(x.skippedAt)) ||
         (x.at && !Number.isFinite(x.at))
       )
         fail();
@@ -101,6 +131,24 @@ export function merge(a, b) {
   validate(a);
   validate(b);
   const out = structuredClone(a);
+  // A round advances monotonically; break simultaneous starts deterministically.
+  for (const key of ["round", "rule"]) {
+    const x = out[key],
+      y = b[key];
+    if (
+      y &&
+      (!x ||
+        (y.n || 0) > (x.n || 0) ||
+        (y.n === x.n &&
+          (y.time > x.time ||
+            (y.time === x.time && (y.id || y.value) > (x.id || x.value)))))
+    )
+      out[key] = y;
+  }
+  for (const [id, time] of Object.entries(b.dismissed || {})) {
+    const map = (out.dismissed ??= {});
+    map[id] = Math.max(map[id] || 0, time);
+  }
   for (const [id, star] of Object.entries(b.stars)) {
     if (!out.stars[id] || star.time > out.stars[id].time) out.stars[id] = star;
   }
@@ -120,7 +168,7 @@ export function records(data) {
   for (const s of data.sessions) {
     if (s.read || (s.exam && !s.done)) continue;
     for (const x of s.items)
-      if (x.at) {
+      if (x.at && x.pick) {
         const prev = map.get(x.event);
         if (!prev || prev.at < x.at)
           map.set(x.event, { ...x, name: s.name, ok: x.pick === byId[x.id].a });
@@ -133,6 +181,7 @@ export function stats(rows) {
   for (const r of rows) {
     const t = (out[r.id] ??= { count: 0, wrong: 0, streak: 0 });
     t.count++;
+    if (!r.ok) t.lastWrong = r.at;
     t.wrong += Number(!r.ok);
     t.streak = r.ok ? t.streak + 1 : 0;
     t.last = r.at;

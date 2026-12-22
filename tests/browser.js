@@ -1,3 +1,4 @@
+import { bank } from "../src/core.js";
 import { seal } from "../src/vault.js";
 import { chromium, expect } from "@playwright/test";
 import { preview } from "vite";
@@ -38,7 +39,7 @@ try {
   await expect(p.locator("aside")).toBeHidden();
   await click("下一题");
   await p.reload();
-  await click("继续练习");
+  await click("继续刷题");
   await see("原题 2");
   await click("结束练习");
   await accept();
@@ -63,6 +64,8 @@ try {
   await click("交卷");
   await accept();
   await see("完整回顾");
+  await see("补刷未答 · 24");
+  await expect(p.getByRole("button", { name: /重练错题 · 24/ })).toHaveCount(0);
   await click("历史");
   await see("模拟考试");
   await click("同步");
@@ -86,6 +89,7 @@ try {
   );
   await p.locator(".providers button").filter({ hasText: "GitHub" }).click();
   let file = null,
+    githubPrivate = true,
     githubId = 123,
     denied = false;
   await p.route("https://api.github.com/**", (route) => {
@@ -104,7 +108,12 @@ try {
     if (r.url().includes("/contents/"))
       return route.fulfill({ status: file ? 200 : 404, json: file || {} });
     return route.fulfill({
-      json: { id: githubId, private: true, default_branch: "main", size: 0 },
+      json: {
+        id: githubId,
+        private: githubPrivate,
+        default_branch: "main",
+        size: 0,
+      },
     });
   });
   await p.getByPlaceholder(/用户名\/MaoGai-Data/).fill("user/data");
@@ -132,6 +141,12 @@ try {
   await p.locator('input[value="device"]').check();
   await click("绑定并保存");
   await see("推送完成");
+  githubPrivate = false;
+  await p.clock.fastForward(301000);
+  await expect(p.getByRole("status")).toContainText("仓库已公开");
+  await p.locator(".sync-settings .full").click();
+  await accept();
+  await expect(p.getByRole("status")).toContainText("无需更新");
   githubId = 999;
   await p.locator(".sync-settings .full").click();
   await see("仓库 ID 已变化");
@@ -192,7 +207,7 @@ try {
       });
     }
     return route.fulfill({
-      json: { id: 456, private: true, default_branch: "master", size: 1 },
+      json: { id: 456, private: false, default_branch: "master", size: 1 },
     });
   });
   await p.locator(".providers button").filter({ hasText: "Gitee" }).click();
@@ -210,6 +225,12 @@ try {
   expect(methods).toEqual([]);
   await p.locator('input[value="device"]').check();
   await click("绑定并保存");
+  await expect(p.locator("dialog[open]")).toContainText("公共仓库");
+  await p.goBack();
+  await expect(p.getByRole("status")).toContainText("未确认");
+  expect(methods).toEqual([]);
+  await click("绑定并保存");
+  await accept();
   await expect(p.getByRole("status")).toContainText("推送完成");
   await expect(p.locator(".sync-settings .box")).toContainText(
     "user/progress / master",
@@ -263,8 +284,43 @@ try {
   await p.screenshot({ path: join(tmpdir(), "mg-cloud.png") });
   await click("首页");
   await p.screenshot({ path: join(tmpdir(), "mg-smart.png") });
-  await p.locator(".syncbar .primary").click();
-  await expect(p.locator(".syncbar .primary")).toBeEnabled();
+  await expect(p.locator(".syncbar")).toHaveCount(0);
+  // The repository contains a full legacy introduction with no explicit finish.
+  const personal = JSON.parse(Buffer.from(giteeFile.content, "base64"));
+  personal.sessions.push({
+    id: "prior",
+    rev: "prior-r1",
+    parents: [],
+    time: 100,
+    start: 1,
+    pos: 58,
+    name: "章节练习",
+    seconds: 45,
+    items: bank.slice(0, 59).map((q) => ({
+      event: "old" + q.id,
+      id: q.id,
+      order: Object.keys(q.o).join(""),
+      pick: q.a,
+      at: 50,
+    })),
+  });
+  giteeFile = {
+    sha: "old-progress",
+    content: Buffer.from(JSON.stringify(personal)).toString("base64"),
+  };
+  await p.locator("header .sync-shortcut").click();
+  await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
+  await expect(p.locator(".hero h1")).toContainText("第一章");
+  await expect(
+    p.locator(".line").filter({ hasText: "导论" }).first(),
+  ).toContainText("59 / 59");
+  await p.screenshot({ path: join(tmpdir(), "mg-resume.png") });
+  await p.reload();
+  await expect(p.locator(".hero h1")).toContainText("第一章");
+  await click("继续刷题");
+  await expect(p.locator(".exercise small").first()).toContainText("第一章");
+  await p.goBack();
+  await expect(p.locator(".hero h1")).toContainText("第一章");
   await click("题库");
   await p.getByPlaceholder("搜索题干、选项或题号，如 1-20").fill("0-22");
   await click("练习本题");
@@ -320,7 +376,8 @@ try {
   expect(await p.locator(".option").count()).toBe(2);
   await p.locator(".option").first().click();
   await p.reload();
-  await click("同步设置");
+  await click("我的");
+  await click("云端同步与备份");
   await expect(p.locator(".sync-settings .box")).toContainText(
     "user/progress / master",
   );
@@ -362,7 +419,7 @@ try {
   await click("保存安全设置");
   await see("凭据保存方式已更新");
   await p.reload();
-  await click("解锁同步");
+  await click("智能同步");
   await p.getByPlaceholder("输入原本的本地密码").fill("wrong");
   await click("解锁并检查");
   await see("本地密码错误");
@@ -378,12 +435,13 @@ try {
   await click("保存安全设置");
   await see("凭据保存方式已更新");
   await p.reload();
-  await click("同步设置");
+  await click("我的");
+  await click("云端同步与备份");
   await p.locator(".providers button").filter({ hasText: "GitHub" }).click();
   await expect(p.getByPlaceholder(/用户名\/MaoGai-Data/)).toHaveValue("");
   expect((await stored()).keys).toEqual([false]);
   await click("首页");
-  await click("继续练习");
+  await p.locator(".resume").filter({ hasText: "模拟考试" }).first().click();
   expect(await p.locator(".option.selected").count()).toBe(1);
   await click("交卷");
   await accept();
@@ -428,7 +486,8 @@ try {
   expect(
     await p.evaluate(() => localStorage.getItem("MaoGai-QUIZ:theme")),
   ).toBe("dark");
-  await click("解锁同步");
+  await click("智能同步");
+  githubPrivate = true;
   await see("首次解锁后将迁移旧版凭据");
   expect((await stored()).json).not.toMatch(
     /user\/data|user\/progress|github_pat_mock/,
@@ -438,7 +497,7 @@ try {
   await expect(p.locator(".sync-settings .full")).toBeEnabled();
   expect((await stored()).json).toContain("test-log");
   await p.reload();
-  await click("解锁同步");
+  await click("智能同步");
   await p.getByPlaceholder("输入原本的本地密码").fill("old-password");
   await click("解锁并检查");
   await expect(p.locator(".sync-settings .full")).toBeEnabled();
@@ -591,6 +650,100 @@ try {
   await expect(root).toHaveCSS("background-color", "rgb(15, 29, 28)");
   await expect(cycle).toHaveCount(0);
   await phone.close();
+  const study = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    serviceWorkers: "block",
+  });
+  study.setDefaultTimeout(4000);
+  study.on("pageerror", (e) => errors.push(e));
+  await study.goto("http://127.0.0.1:4188/MaoGai-QUIZ/");
+  const press = (name) =>
+    study.getByRole("button", { name, exact: true }).first().click();
+  await press("跳过");
+  await press("开始顺序练习");
+  await press("下一题");
+  await study
+    .locator(".option")
+    .nth(bank[1].a === "A" ? 1 : 0)
+    .click();
+  await press("首页");
+  await expect(study.locator(".hero h1")).toContainText("原题 3");
+  await expect(study.locator(".metrics b")).toHaveText([
+    "1 / 960",
+    "0%",
+    "1 题",
+    "1 题",
+  ]);
+  await press("错题");
+  await expect(study.locator(".question")).toHaveCount(1);
+  await expect(study.locator(".question h3")).toHaveText(bank[1].t);
+  await press("漏刷");
+  await expect(study.locator(".question h3")).toHaveText(bank[0].t);
+  await press("练习本题");
+  await study.locator(".option").nth(2).click();
+  await press("首页");
+  await expect(study.locator(".metrics b")).toHaveText([
+    "2 / 960",
+    "50%",
+    "1 题",
+    "0 题",
+  ]);
+  await study.locator(".tile").filter({ hasText: "每日练习" }).click();
+  await press("开始练习 · 30 题");
+  await expect(study.locator(".tiles button")).toHaveCount(30);
+  await press("首页");
+  await expect(study.locator(".hero h1")).toContainText("原题 3");
+  await study.getByText("更多练习与挑战").click();
+  await press("强化考试");
+  await press("开始考试 · 25 题");
+  await expect(study.locator(".tiles button")).toHaveCount(25);
+  await press("交卷");
+  await study.locator("dialog[open] .accept").click();
+  await expect(study.getByText("补刷未答 · 25", { exact: true })).toBeVisible();
+  await press("我的");
+  await press("云端同步与备份");
+  const legacyAll = {
+    schema: "maogai-2023/1",
+    stars: {},
+    sessions: [
+      {
+        id: "old",
+        rev: "rev",
+        name: "顺序练习",
+        start: 1,
+        time: 3,
+        seconds: 900,
+        pos: 959,
+        parents: [],
+        items: bank.map((q) => ({
+          id: q.id,
+          order: Object.keys(q.o).join(""),
+          pick: q.a,
+          at: 2,
+          event: q.id,
+        })),
+      },
+    ],
+  };
+  await study
+    .locator("input[type=file]")
+    .setInputFiles({
+      name: "progress.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(legacyAll)),
+    });
+  await study.locator("dialog[open] .accept").click();
+  await expect(study.getByText("导入成功", { exact: true })).toBeVisible();
+  await press("首页");
+  await press("下一轮 · 乱序");
+  await study.locator("dialog[open] .accept").click();
+  await expect(study.locator(".stem")).toBeVisible();
+  await press("首页");
+  await expect(study.locator(".round-info")).toContainText("第 2 轮");
+  await expect(study.locator(".metrics b").first()).toHaveText("0 / 960");
+  await press("我的");
+  await expect(study.locator("main")).toContainText("累计已刷 960 / 960");
+  await study.close();
   expect(errors).toHaveLength(0);
   console.log("Browser checks passed", tmpdir());
 } finally {

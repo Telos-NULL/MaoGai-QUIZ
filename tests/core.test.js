@@ -48,7 +48,7 @@ test("进度合并去重并保留分歧", () => {
   assert.equal(stats(records(both))["0-1"].streak, 1);
   assert.throws(() => validate({ schema: "unknown" }));
 });
-test("限定仓库地址并拒绝公开仓库", async () => {
+test("限定仓库地址并拒绝缺少仓库 ID 的响应", async () => {
   assert.throws(() => github("https://example.org/z/r", "test", "main"));
   const original = global.fetch;
   try {
@@ -240,5 +240,172 @@ test("首次默认 Gitee，空列表须核实根目录才能确认缺失", async
     assert.equal(await api.read(), null);
   } finally {
     globalThis.fetch = before;
+  }
+});
+
+import {
+  coverage,
+  complete,
+  needsReview,
+  answered,
+  dueAt,
+  daily,
+  strongPaper,
+  combo,
+} from "../src/study.js";
+function practice(n) {
+  const data = empty();
+  data.sessions.push({
+    id: "one",
+    rev: "rev1",
+    parents: [],
+    start: 1,
+    time: 100,
+    pos: 0,
+    name: "章节练习",
+    items: bank
+      .slice(0, n)
+      .map((q) => ({
+        id: q.id,
+        event: q.id,
+        order: Object.keys(q.o).join(""),
+        pick: q.a,
+        at: 10,
+      })),
+  });
+  return data;
+}
+test("导论完整作答后自动前进，其他练习的有效提交计入覆盖", () => {
+  const d = practice(59);
+  const s = d.sessions[0];
+  assert.ok(complete(s));
+  assert.equal(coverage(d, records(d)).target.id, "1-1");
+  const extra = practice(60).sessions[0];
+  extra.name = "随机练习";
+  d.sessions.push(extra);
+  assert.equal(coverage(d, records(d)).target.id, "1-2");
+  assert.equal(coverage(d, records(d)).total, 60);
+});
+test("已交卷空答、未提交多选、背题和历史正确答案分开处理", () => {
+  const d = practice(25),
+    s = d.sessions[0];
+  Object.assign(s, { exam: true, done: 22, until: 22, points: [4, 4, 4] });
+  s.items[0].pick = "";
+  s.items[1].pick = s.items[1].pick === "A" ? "B" : "A";
+  assert.equal(records(d).length, 24);
+  assert.equal(coverage(d, records(d)).miss.size, 1);
+  assert.equal(stats(records(d))["0-2"].wrong, 1);
+  const old = practice(1).sessions[0];
+  Object.assign(old.items[0], { event: "earlier", at: 3 });
+  d.sessions.push(old);
+  assert.equal(coverage(d, records(d)).miss.size, 0);
+  assert.equal(stats(records(d))["0-1"].wrong, 0);
+  old.read = true;
+  assert.equal(coverage(d, records(d)).miss.size, 1);
+  delete s.done;
+  assert.equal(records(d).length, 0);
+  assert.equal(coverage(d, records(d)).miss.size, 0);
+  const x = s.items[21];
+  s.exam = false;
+  delete x.at;
+  x.pick = "A";
+  x.skippedAt = 30;
+  assert.equal(answered(s, x), false);
+  assert.equal(coverage(d, records(d)).miss.has(x.id), true);
+});
+test("新题完成后补漏，新轮次保留历史且支持双端合并", () => {
+  const d = practice(960),
+    x = d.sessions[0].items[5];
+  delete x.at;
+  x.skippedAt = 12;
+  const c = coverage(d, records(d));
+  assert.equal(c.target.id, x.id);
+  assert.equal(c.fresh.length, 0);
+  x.at = 30;
+  assert.equal(coverage(d, records(d)).target, undefined);
+  const b = empty();
+  b.round = { n: 2, id: "2", time: 40, order: bank.map((q) => q.id).reverse() };
+  b.rule = { time: 42, value: 2 };
+  b.dismissed = { "0-1": 43 };
+  const joined = merge(d, b);
+  assert.equal(records(joined).length, 960);
+  assert.equal(coverage(joined, records(joined)).target.id, "8-77");
+  assert.equal(coverage(joined, records(joined)).total, 0);
+  assert.deepEqual(joined, merge(b, d));
+  assert.equal(plan(joined, { data: d }).upload, true);
+  assert.equal(plan(d, { data: joined }).download, true);
+  b.round.order.pop();
+  assert.throws(() => validate(b));
+});
+test("错题连续答对、手动移出、再次答错和复习间隔", () => {
+  const d = empty(),
+    t = { lastWrong: 10, wrong: 1, streak: 0, last: 10 };
+  assert.ok(needsReview(d, "0-1", t));
+  assert.equal(dueAt(t), 600010);
+  t.streak = 3;
+  assert.equal(needsReview(d, "0-1", t), false);
+  assert.equal(dueAt(t), 604800010);
+  d.rule = { value: 0, time: 11 };
+  assert.ok(needsReview(d, "0-1", t));
+  d.dismissed = { "0-1": 12 };
+  assert.equal(needsReview(d, "0-1", t), false);
+  t.lastWrong = 13;
+  assert.ok(needsReview(d, "0-1", t));
+});
+test("每日题单无重复、强化考试保持比例、连对按提交时间", () => {
+  const d = practice(50);
+  const qs = daily(
+    bank,
+    30,
+    coverage(d, records(d)),
+    () => true,
+    () => true,
+  );
+  assert.equal(new Set(qs).size, 30);
+  assert.equal(
+    daily(
+      bank.slice(0, 4),
+      30,
+      { done: {} },
+      () => false,
+      () => false,
+    ).length,
+    4,
+  );
+  const exam = strongPaper(bank, [15, 5, 5], (q) => Number(q.id === "0-1"));
+  assert.deepEqual(
+    types.map((t) => exam.filter((q) => q.k === t).length),
+    [15, 5, 5],
+  );
+  assert.ok(exam.includes(bank[0]));
+  assert.equal(combo(d.sessions[0]).best, 50);
+});
+test("双平台识别公开、私有仓库，缺少可见性时停止", async () => {
+  const before = global.fetch;
+  try {
+    for (const name of ["github", "gitee"]) {
+      const api = client(
+        name,
+        "user/data",
+        name === "github" ? "github_pat_test" : "token",
+        "main",
+      );
+      for (const visibility of [true, false, undefined]) {
+        global.fetch = async (url) =>
+          Response.json(
+            String(url).includes("/branches/")
+              ? { name: "main" }
+              : { id: 1, private: visibility, default_branch: "main" },
+          );
+        if (visibility == null) await assert.rejects(api.check(), /可见性/);
+        else
+          assert.equal(
+            (await api.check()).visibility,
+            visibility ? "私有" : "公共",
+          );
+      }
+    }
+  } finally {
+    global.fetch = before;
   }
 });

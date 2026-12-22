@@ -135,7 +135,12 @@ function infoOf(b) {
 export function forgetRuntime() {
   lock();
   const b = config.value;
-  Object.assign(b, { repo: "", branch: "", repositoryId: null });
+  Object.assign(b, {
+    repo: "",
+    branch: "",
+    repositoryId: null,
+    visibility: null,
+  });
   if (b.mode === "session") b.mode = "";
 }
 export async function changeMode(mode, password) {
@@ -250,10 +255,34 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
   )
     throw Error("仓库 ID 已变化。请先核实仓库归属，再解除旧绑定并重新绑定。");
 
+  const sameRepo = b.repositoryId === info.repositoryId;
+  if (sameRepo) {
+    b.visibility = info.visibility;
+    if (info.visibility === "私有") b.publicApproved = false;
+  }
+  const isPublic = info.visibility === "公共";
+  if (mode !== "测试" && isPublic && (!sameRepo || !b.publicApproved)) {
+    if (reason)
+      throw Error("仓库已公开，自动同步暂停。请手动同步确认是否公开学习记录。");
+    if (
+      !(await ask(
+        "这是公共仓库。任何人都可以查看 progress.json 中的答题历史、考试成绩和学习进度。访问令牌不会写入该文件。是否继续？",
+        mode === "绑定" ? "继续绑定" : "允许公开同步",
+        true,
+      ))
+    ) {
+      signal.throwIfAborted();
+      throw Error("未确认公开学习记录，已取消同步");
+    }
+    signal.throwIfAborted();
+    if (sameRepo && mode !== "绑定") b.publicApproved = true;
+  }
   if (mode === "测试") {
     status.value = info.defaultBranch
       ? "连接成功，默认分支为 " + info.defaultBranch
       : "连接成功，未识别到默认分支，请手动选择";
+    status.value +=
+      " · " + info.visibility + "仓库" + (isPublic ? "（学习记录将公开）" : "");
     if (form.branch && !info.branches.includes(form.branch))
       status.value += "。原分支不存在，请确认新选择";
     if (info.branch) {
@@ -308,6 +337,7 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
       ))
     )
       return;
+    if (!sameRepo) b.publicApproved = false;
     await saveCredential(
       platform.value,
       { ...info, token: form.token.trim() },
@@ -316,7 +346,7 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
       signal,
     );
     signal.throwIfAborted();
-    Object.assign(b, info, { mode: form.mode });
+    Object.assign(b, info, { mode: form.mode, publicApproved: isPublic });
     if (changed) {
       Object.assign(b, {
         last: 0,
@@ -380,13 +410,19 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
     : mode === "拉取" || (!overwrite && result.download);
   const target = overwrite ? (upload ? local : cloud) : result.next;
   let sha = current?.sha || "";
+  // Persist the validated union even if a subsequent push is refused or offline.
+  if (smart && download) {
+    report("合并个人仓库已有进度");
+    await replace(target, true, signal);
+    signal.throwIfAborted();
+  }
   if (upload) {
     sha = await api.write(target, current?.sha);
     signal.throwIfAborted();
     job.writing = false;
     remote.value = { sha, data: target };
   }
-  if (download) {
+  if (!smart && download) {
     report("保存本地进度");
     await replace(target, !overwrite, signal);
   }
