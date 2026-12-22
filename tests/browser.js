@@ -536,7 +536,20 @@ try {
       ),
     )
     .toContain("reveal-theme");
+  const waveFinished = phone.evaluate(async () => {
+    const wave = document
+      .getAnimations()
+      .find((a) => a.animationName === "reveal-theme");
+    // The delayed status text must not cancel the root transition mid-flight.
+    try {
+      await wave.finished;
+      return true;
+    } catch {
+      return false;
+    }
+  });
   await phone.screenshot({ path: join(tmpdir(), "mg-theme.png") });
+  expect(await waveFinished).toBe(true);
   await finished();
   await cycle.tap();
   await expect(root).not.toHaveClass(/dark/);
@@ -546,11 +559,24 @@ try {
   await expect(root).toHaveClass(/dark/);
   await finished();
   await cycle.evaluate((el) => {
-    for (let i = 0; i < 7; i++) el.click();
+    for (let i = 0; i < 10; i++) el.click();
   });
   await finished();
   await expect(cycle).toHaveAccessibleName("切换主题，当前浅色");
   await expect(root).not.toHaveClass(/dark/);
+  await cycle.tap();
+  await expect(root).toHaveClass(/dark/);
+  await cycle.evaluate((el) => {
+    const wave = document
+      .getAnimations()
+      .find((a) => a.animationName === "reveal-theme");
+    el.click();
+    el.click();
+    if (wave && wave.playState === "idle") throw Error("当前扩散动画被中断");
+  });
+  await finished();
+  await expect(root).not.toHaveClass(/dark/);
+  await expect(cycle).toHaveAccessibleName("切换主题，当前浅色");
   await phone.evaluate(() =>
     Object.defineProperty(document, "startViewTransition", {
       value: undefined,

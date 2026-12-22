@@ -990,15 +990,22 @@ body {
   place-items: center;
   isolation: isolate;
 }
+.theme-cycle.motion {
+  transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.25, 1.25);
+}
+.theme-cycle.motion:active {
+  transform: scale(0.95);
+  transition-duration: 80ms;
+}
 .theme-cycle svg {
   grid-area: 1/1;
   opacity: 0;
-  transform: rotate(-60deg) scale(0.6);
+  transform: rotate(-45deg) scale(0.72);
 }
 .theme-cycle.motion svg {
   transition:
-    opacity 0.22s ease,
-    transform 0.3s ease-out;
+    opacity 0.24s ease,
+    transform 0.45s cubic-bezier(0.25, 0.8, 0.25, 1.18);
 }
 .theme-cycle .shown {
   opacity: 1;
@@ -1029,14 +1036,20 @@ body {
     flex-direction: column;
   }
 }
-.theme-hint {
+.theme-status {
   position: fixed;
   top: calc(80px + env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  white-space: nowrap;
+  left: 0;
+  right: 0;
+  height: 42px;
+  display: flex;
+  justify-content: center;
+  align-items: start;
   pointer-events: none;
   z-index: 22;
+}
+.theme-hint {
+  white-space: nowrap;
   background: var(--text);
   color: var(--paper);
   padding: 7px 16px;
@@ -1069,6 +1082,28 @@ body {
       fill 0.2s ease,
       stroke 0.2s ease;
   }
+  /* Keep controls live above the shrinking snapshot. */
+  :root[data-theme-fx] .theme-cycle {
+    view-transition-name: theme-control;
+  }
+  :root[data-theme-fx] .theme-status {
+    view-transition-name: theme-tip;
+  }
+  ::view-transition-group(theme-control),
+  ::view-transition-group(theme-tip) {
+    animation: none;
+    z-index: 2;
+  }
+  ::view-transition-old(theme-control),
+  ::view-transition-old(theme-tip) {
+    animation: none;
+    opacity: 0;
+  }
+  ::view-transition-new(theme-control),
+  ::view-transition-new(theme-tip) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
   :root[data-theme-fx]::view-transition {
     pointer-events: none;
   }
@@ -1080,23 +1115,35 @@ body {
     animation: none;
     mix-blend-mode: normal;
   }
-  :root[data-theme-fx="expand"]::view-transition-new(root) {
-    animation: reveal-theme 0.4s ease-out both;
+  :root[data-theme-fx="expand"]::view-transition-new(root),
+  :root[data-theme-fx="shrink"]::view-transition-old(root) {
+    animation: reveal-theme var(--theme-time) cubic-bezier(0.45, 0.05, 0.32, 1)
+      both;
+    mask-image: radial-gradient(
+      circle at var(--theme-origin),
+      #000 calc(var(--wave-radius) - var(--theme-edge)),
+      transparent var(--wave-radius)
+    );
   }
   :root[data-theme-fx="shrink"]::view-transition-old(root) {
     z-index: 1;
-    animation: reveal-theme 0.4s ease-in reverse both;
+    animation-direction: reverse;
   }
   :root[data-theme-fx="fade"]::view-transition-new(root) {
-    animation: theme-fade 0.25s ease both;
+    animation: theme-fade 0.4s ease-in-out both;
   }
+}
+@property --wave-radius {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 @keyframes reveal-theme {
   from {
-    clip-path: circle(0px at var(--theme-origin));
+    --wave-radius: 0px;
   }
   to {
-    clip-path: circle(var(--theme-circle));
+    --wave-radius: var(--theme-limit);
   }
 }
 @keyframes theme-fade {

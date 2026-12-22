@@ -1269,13 +1269,14 @@ const recent = computed(() =>
       </section>
     </div>
   </template>
-  <div
-    class="theme-hint"
-    :key="hint"
-    aria-live="polite"
-    :class="{ motion: prefs.themeAnimation }"
-  >
-    {{ hint }}
+  <div class="theme-status" aria-live="polite">
+    <div
+      class="theme-hint"
+      :key="hint"
+      :class="{ motion: prefs.themeAnimation }"
+    >
+      {{ hint }}
+    </div>
   </div>
   <div v-if="message" role="alert" class="toast">{{ message }}</div>
 </template>

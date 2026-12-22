@@ -16,6 +16,7 @@ export function useTheme() {
   const hint = ref("");
   let transition,
     sequence = 0,
+    queued,
     hintTimer,
     fadeTimer;
   function paint(next) {
@@ -29,6 +30,7 @@ export function useTheme() {
   }
   function reset() {
     sequence++;
+    queued = null;
     transition?.skipTransition();
     transition = null;
     clearTimeout(fadeTimer);
@@ -38,8 +40,19 @@ export function useTheme() {
     if (!ready.value) return;
     const mode = prefs.value.themeMode;
     const next = mode === "system" ? system.matches : mode === "dark";
-    reset();
-    const id = sequence;
+    const animate =
+      !initial &&
+      prefs.value.themeAnimation &&
+      !reduce.matches &&
+      !document.hidden;
+    let origin = null;
+    if (event) {
+      const r = event.currentTarget.getBoundingClientRect();
+      origin = {
+        x: event.detail ? event.clientX : r.left + r.width / 2,
+        y: event.detail ? event.clientY : r.top + r.height / 2,
+      };
+    }
     if (initial || event) {
       try {
         localStorage.setItem("MaoGai-QUIZ:theme", mode);
@@ -49,22 +62,34 @@ export function useTheme() {
     }
     if (event) {
       clearTimeout(hintTimer);
-      hint.value =
-        mode === "system"
-          ? "已跟随系统（当前" + (next ? "深色" : "浅色") + "）"
-          : "已切换至" + (next ? "深色" : "浅色") + "模式";
-      hintTimer = setTimeout(() => (hint.value = ""), 1200);
+      hint.value = "";
+      const show = () => {
+        hint.value =
+          mode === "system"
+            ? "已跟随系统（当前" + (next ? "深色" : "浅色") + "）"
+            : "已切换至" + (next ? "深色" : "浅色") + "模式";
+        hintTimer = setTimeout(() => (hint.value = ""), 1200);
+      };
+      if (animate && (next !== dark.value || transition))
+        hintTimer = setTimeout(show, 300);
+      else show();
     }
-    if (
-      initial ||
-      next === dark.value ||
-      !prefs.value.themeAnimation ||
-      reduce.matches ||
-      document.hidden
-    ) {
+    if (!animate) {
+      reset();
       paint(next);
       return;
     }
+    // Persist every click, but let the visible wave finish before changing direction.
+    if (transition) {
+      queued = { next, origin };
+      return;
+    }
+    start(next, origin);
+  }
+  function start(next, origin) {
+    if (next === dark.value) return;
+    reset();
+    const id = sequence;
     if (!document.startViewTransition) {
       root.dataset.themeFx = "fallback";
       void root.offsetWidth;
@@ -72,20 +97,26 @@ export function useTheme() {
       fadeTimer = setTimeout(reset, 260);
       return;
     }
-    if (event) {
-      const r = event.currentTarget.getBoundingClientRect();
-      const x = event.detail ? event.clientX : r.left + r.width / 2;
-      const y = event.detail ? event.clientY : r.top + r.height / 2;
+    if (
+      !CSS.registerProperty ||
+      !CSS.supports("mask-image", "radial-gradient(black,transparent)")
+    )
+      origin = null;
+    if (origin) {
+      const { x, y } = origin;
       const radius = Math.ceil(
         Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)),
       );
-      root.style.setProperty(
-        "--theme-circle",
-        radius + "px at " + x + "px " + y + "px",
+      const feather = Math.round(Math.min(100, Math.max(60, radius * 0.09)));
+      const duration = Math.round(
+        (next ? 600 : 550) * Math.min(1.1, Math.max(0.9, radius / 860)),
       );
       root.style.setProperty("--theme-origin", x + "px " + y + "px");
+      root.style.setProperty("--theme-edge", feather + "px");
+      root.style.setProperty("--theme-limit", radius + feather + "px");
+      root.style.setProperty("--theme-time", duration + "ms");
     }
-    root.dataset.themeFx = event ? (next ? "expand" : "shrink") : "fade";
+    root.dataset.themeFx = origin ? (next ? "expand" : "shrink") : "fade";
     // A skipped transition may still invoke its callback after the next click.
     const apply = () => {
       if (sequence === id) paint(next);
@@ -100,6 +131,9 @@ export function useTheme() {
         if (sequence === id) {
           transition = null;
           delete root.dataset.themeFx;
+          const pending = queued;
+          queued = null;
+          if (pending) start(pending.next, pending.origin);
         }
       });
     } catch {
