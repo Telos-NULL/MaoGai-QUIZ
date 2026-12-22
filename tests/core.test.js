@@ -162,3 +162,63 @@ test("拒绝 Classic 令牌及错误平台，禁止路径越界", () => {
   assert.throws(() => client("github", "user/..", "github_pat_test"));
   assert.throws(() => client("github", "user/data", "github_pat_test", ".."));
 });
+
+import { repoUrl } from "../src/sync/platform.js";
+test("仓库地址规范化、无分支时引导初始化、分页及非默认分支写入", async () => {
+  assert.equal(
+    repoUrl("github", " user/notes.git "),
+    "https://github.com/user/notes",
+  );
+  assert.equal(
+    repoUrl("gitee", "https://gitee.com/user/notes.git/"),
+    "https://gitee.com/user/notes",
+  );
+  assert.throws(() =>
+    repoUrl("github", "https://github.com/user/notes/tree/main"),
+  );
+  const original = global.fetch;
+  const api = () =>
+    client("github", "user/notes", "github_pat_mock", "notes/spring");
+  let branches = [],
+    writes = 0;
+  try {
+    global.fetch = async (url, options) => {
+      const u = new URL(url);
+      if (options.method === "PUT") {
+        writes++;
+        assert.equal(JSON.parse(options.body).branch, "notes/spring");
+        return Response.json({ content: { sha: "new" } });
+      }
+      if (u.pathname.endsWith("/branches")) {
+        const offset = (Number(u.searchParams.get("page")) - 1) * 100;
+        return Response.json(branches.slice(offset, offset + 100));
+      }
+      if (u.pathname.includes("/branches/"))
+        return Response.json({}, { status: 404 });
+      return Response.json({
+        private: true,
+        id: 123,
+        size: 0,
+        default_branch: "study",
+      });
+    };
+    await assert.rejects(api().check(true), /README/);
+    await assert.rejects(api().check(), /README/);
+    branches = [{ name: "study" }];
+    await assert.rejects(api().check(), /分支不存在/);
+    branches.push(
+      ...Array.from({ length: 99 }, (_, i) => ({ name: "test" + i })),
+      { name: "notes/spring" },
+    );
+    const c = api();
+    const result = await c.check(true);
+    assert.equal(result.defaultBranch, "study");
+    assert.equal(result.branches.length, 101);
+    assert.equal(writes, 0);
+    await c.check();
+    await c.write(empty());
+    assert.equal(writes, 1);
+  } finally {
+    global.fetch = original;
+  }
+});

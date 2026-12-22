@@ -741,3 +741,8 @@ button:disabled {
 .save-choice input {
   margin-right: 9px;
 }
+
+.branch-select {
+  display: block;
+  width: 100%;
+}

@@ -12,7 +12,7 @@ import {
   replace,
 } from "./store";
 import { records, stats } from "./core";
-import { names, detect } from "./sync/platform";
+import { names, detect, repoUrl } from "./sync/platform";
 import { binding } from "./sync/plan";
 import {
   config as b,
@@ -32,7 +32,23 @@ import {
   changeMode,
   run,
 } from "./sync/engine";
-const repo = ref(b.value.repo),
+const example = computed(
+  () => "https://" + platform.value + ".com/用户名/MaoGai-Data",
+);
+const branches = ref([]),
+  defaultBranch = ref("");
+function resetBranches() {
+  branches.value = [];
+  defaultBranch.value = "";
+}
+function normalize() {
+  try {
+    repo.value = repoUrl(platform.value, repo.value);
+  } catch {
+    /* Show validation feedback on submit. */
+  }
+}
+const repo = ref(""),
   branch = ref(b.value.branch),
   token = ref(""),
   password = ref(""),
@@ -83,7 +99,8 @@ onMounted(() => {
 });
 onUnmounted(() => dispose?.());
 function reset() {
-  repo.value = b.value.repo;
+  resetBranches();
+  repo.value = repoUrl(platform.value, b.value.repo);
   branch.value = b.value.branch;
   token.value = password.value = "";
   policy.value = "合并";
@@ -124,6 +141,11 @@ async function address(e) {
     }
     branch.value = "";
   }
+  if (value !== repo.value) {
+    resetBranches();
+    branch.value = "";
+    status.value = "";
+  }
   repo.value = value;
 }
 function validateMode() {
@@ -133,7 +155,11 @@ function validateMode() {
 }
 async function bind(test = false) {
   try {
-    if (!test) validateMode();
+    repo.value = repoUrl(platform.value, repo.value);
+    if (!test) {
+      if (branches.value.length && !branch.value) throw Error("请选择分支");
+      validateMode();
+    }
     const form = {
       repo: repo.value,
       branch: branch.value,
@@ -142,7 +168,12 @@ async function bind(test = false) {
       password: password.value,
     };
     const ok = await run(test ? "测试" : "绑定", { form });
-    if (ok && !test) reset();
+    if (test && ok) {
+      defaultBranch.value = ok.defaultBranch;
+      branches.value = ok.branches;
+      branch.value = ok.branch;
+      repo.value = repoUrl(platform.value, ok.repo);
+    } else if (ok) reset();
   } catch (e) {
     notify(e.message);
   }
@@ -230,7 +261,9 @@ async function upload(e) {
       </div>
       <p>两端共用本地学习记录，仅同步当前平台。</p>
       <div v-if="b.repo" class="box">
-        {{ label }} · {{ b.repo }} / {{ b.branch }}　{{ state }}
+        {{ label }} · {{ repoUrl(platform, b.repo) }} / {{ b.branch }}　{{
+          state
+        }}
         <br /><strong>{{ modes[b.mode] || "等待补充令牌" }}</strong>
         {{ b.mode === "device" || b.mode === "password" ? " · 已加密保存" : ""
         }}<br />本地 {{ here[0] }} 条答题记录　远端
@@ -320,19 +353,50 @@ async function upload(e) {
               权限。若无法限定单仓库，建议使用只接触此数据仓库的独立同步账号。主账号令牌可能授权其他项目。
             </li>
             <li>
-              填写地址和令牌，再绑定。默认会自动合并本地和云端记录，可在下方关闭自动同步。令牌不会写入进度文件。
+              打开私有数据仓库首页，复制浏览器地址栏中的完整网址，粘贴到「仓库地址」。输入令牌后点击「测试连接」，确认默认分支或从列表选择其他分支，再选择凭据保存方式并绑定。
             </li>
           </ol>
         </details>
         <label
-          >私有仓库<input
+          >仓库地址<input
             :value="repo"
             @input="address"
-            placeholder="用户名/MaoGai-Data"
+            @blur="normalize"
+            :placeholder="example"
+            autocomplete="off"
+            spellcheck="false"
+            autocapitalize="none"
+            inputmode="url"
         /></label>
+        <small
+          >直接粘贴个人私有数据仓库的完整网址，不要使用网页源码仓库。</small
+        >
         <label
-          >分支<input v-model="branch" placeholder="自动识别默认分支"
-        /></label>
+          >分支
+          <select
+            class="branch-select"
+            v-model="branch"
+            :disabled="!branches.length"
+          >
+            <option v-if="!branch" value="" disabled>
+              {{ branches.length ? "请选择分支" : "自动识别默认分支" }}
+            </option>
+            <option
+              v-for="name in branches.length
+                ? branches
+                : branch
+                  ? [branch]
+                  : []"
+              :key="name"
+              :value="name"
+            >
+              {{ name }}{{ name === defaultBranch ? "（默认分支）" : "" }}
+            </option>
+          </select></label
+        >
+        <small v-if="!branches.length"
+          >填写令牌后点击「测试连接」加载分支。直接绑定时使用当前分支或仓库默认分支。</small
+        >
         <label
           >{{ label }} 访问令牌<input
             type="password"

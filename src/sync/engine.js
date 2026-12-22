@@ -174,17 +174,21 @@ async function operation(mode, { reason, form, overwrite, refId }) {
     form?.token ?? secret.value,
     form?.branch ?? b.branch,
   );
-  const info = await api.check();
+  const info = await api.check(mode === "测试");
   if (
     b.repositoryId &&
     b.repositoryId !== info.repositoryId &&
-    (mode !== "绑定" || b.repo.toLowerCase() === info.repo.toLowerCase())
+    (!form || b.repo.toLowerCase() === info.repo.toLowerCase())
   )
     throw Error("仓库 ID 已变化。请先核实仓库归属，再解除旧绑定并重新绑定。");
 
   if (mode === "测试") {
-    status.value = "连接成功 · 私有仓库可读取";
-    return;
+    status.value = info.defaultBranch
+      ? "连接成功，默认分支为 " + info.defaultBranch
+      : "连接成功，未识别到默认分支，请手动选择";
+    if (form.branch && !info.branches.includes(form.branch))
+      status.value += "。原分支不存在，请确认新选择";
+    return info;
   }
   if (mode === "历史") {
     versions.value = await api.history();

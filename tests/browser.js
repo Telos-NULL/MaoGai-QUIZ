@@ -52,6 +52,12 @@ try {
     denied = false;
   await p.route("https://api.github.com/**", (route) => {
     const r = route.request();
+    if (r.url().includes("/branches?"))
+      return route.fulfill({
+        json: [{ name: "study/2023" }, { name: "main" }],
+      });
+    if (r.url().includes("/branches/"))
+      return route.fulfill({ json: { name: "main" } });
     if (denied) return route.fulfill({ status: 401, json: {} });
     if (r.method() === "PUT") {
       file = { sha: "abc", content: r.postDataJSON().content };
@@ -63,8 +69,22 @@ try {
       json: { id: githubId, private: true, default_branch: "main", size: 0 },
     });
   });
-  await p.getByPlaceholder("用户名/MaoGai-Data").fill("user/data");
+  await p.getByPlaceholder(/用户名\/MaoGai-Data/).fill("user/data");
   await p.locator("input[type=password]").first().fill("github_pat_mock");
+  await click("测试连接");
+  const selectBranch = p.locator(".branch-select");
+  await expect(selectBranch).toHaveValue("main");
+  await expect(selectBranch.locator("option:checked")).toHaveText(
+    "main（默认分支）",
+  );
+  await expect(p.getByPlaceholder(/用户名\/MaoGai-Data/)).toHaveValue(
+    "https://github.com/user/data",
+  );
+  await selectBranch.selectOption("study/2023");
+  await click("测试连接");
+  await expect(selectBranch).toHaveValue("study/2023");
+  await selectBranch.selectOption("main");
+  expect(file).toBeNull();
   await p.locator('input[value="device"]').check();
   await click("绑定并保存");
   await see("推送完成");
@@ -75,8 +95,8 @@ try {
   denied = true;
   await p.locator(".sync-settings .full").click();
   await see("令牌已失效");
-  await expect(p.getByPlaceholder("用户名/MaoGai-Data")).toHaveValue(
-    "user/data",
+  await expect(p.getByPlaceholder(/用户名\/MaoGai-Data/)).toHaveValue(
+    "https://github.com/user/data",
   );
   denied = false;
   await p.locator("input[type=password]").first().fill("github_pat_mock");
@@ -98,6 +118,10 @@ try {
     reads = 0;
   await p.route("https://gitee.com/api/v5/**", async (route) => {
     const r = route.request();
+    if (r.url().includes("/branches?"))
+      return route.fulfill({ json: [{ name: "master" }, { name: "review" }] });
+    if (r.url().includes("/branches/"))
+      return route.fulfill({ json: { name: "master" } });
     if (r.headers().authorization !== "Bearer gitee-mock")
       errors.push("wrong platform authorization");
     if (r.method() !== "GET") {
@@ -127,9 +151,15 @@ try {
   const auth = p.locator("input[type=password]").first();
   await expect(auth).toHaveValue("");
   await p
-    .getByPlaceholder("用户名/MaoGai-Data")
+    .getByPlaceholder(/用户名\/MaoGai-Data/)
     .fill("https://gitee.com/user/progress.git");
   await auth.fill("gitee-mock");
+  await click("测试连接");
+  await expect(selectBranch).toHaveValue("master");
+  await expect(p.getByPlaceholder(/用户名\/MaoGai-Data/)).toHaveValue(
+    "https://gitee.com/user/progress",
+  );
+  expect(methods).toEqual([]);
   await p.locator('input[value="device"]').check();
   await click("绑定并保存");
   await expect(p.getByRole("status")).toContainText("推送完成");
@@ -250,7 +280,7 @@ try {
   await see("凭据保存方式已更新");
   await p.reload();
   await click("绑定云端");
-  await expect(p.getByPlaceholder("用户名/MaoGai-Data")).toHaveValue("");
+  await expect(p.getByPlaceholder(/用户名\/MaoGai-Data/)).toHaveValue("");
   expect((await stored()).keys).toEqual([false]);
   await click("首页");
   await click("继续练习");
@@ -303,8 +333,8 @@ try {
   await click("解锁并检查");
   await expect(p.locator(".sync-settings .full")).toBeEnabled();
   await p.locator(".providers button").last().click();
-  await expect(p.getByPlaceholder("用户名/MaoGai-Data")).toHaveValue(
-    "user/progress",
+  await expect(p.getByPlaceholder(/用户名\/MaoGai-Data/)).toHaveValue(
+    "https://gitee.com/user/progress",
   );
   await p.context().setOffline(true);
   await p.reload();

@@ -6,8 +6,7 @@ export function detect(input) {
     .match(/^https:\/\/(github|gitee)\.com\//i)?.[1]
     .toLowerCase();
 }
-export function client(platform, input, token, branch = "") {
-  const gitee = platform === "gitee";
+export function repoPath(platform, input) {
   if (
     !Object.hasOwn(names, platform) ||
     (detect(input) && detect(input) !== platform)
@@ -18,13 +17,23 @@ export function client(platform, input, token, branch = "") {
     .replace(/^https:\/\/(github|gitee)\.com\//i, "")
     .replace(/\/$/, "")
     .replace(/\.git$/i, "");
-  if (
-    !/^[\w-]+\/[\w.-]+$/.test(repo) ||
-    /\/\.+$/.test(repo) ||
-    /^zzzccchhh\/maogai-quiz$/i.test(repo) ||
-    !token.trim()
-  )
-    throw Error("请填写独立的私有仓库和对应平台的令牌");
+  if (!/^[\w-]+\/[\w.-]+$/.test(repo) || /\/\.+$/.test(repo))
+    throw Error(
+      "请粘贴仓库首页的完整 HTTPS 地址，不要包含分支、文件路径或令牌",
+    );
+  if (/^zzzccchhh\/maogai-quiz$/i.test(repo))
+    throw Error("请使用独立的私有数据仓库，不能绑定网页源码仓库");
+  return repo;
+}
+export function repoUrl(platform, input) {
+  return input
+    ? "https://" + platform + ".com/" + repoPath(platform, input)
+    : "";
+}
+export function client(platform, input, token, branch = "") {
+  const gitee = platform === "gitee";
+  const repo = repoPath(platform, input);
+  if (!token.trim()) throw Error("请填写对应平台的访问令牌");
   if (gitee && /^(gh[pousr]_|github_pat_)/.test(token.trim()))
     throw Error("请使用 Gitee 私人令牌");
   if (!gitee && /^(gh[pousr]_|[0-9a-f]{40}$)/i.test(token.trim()))
@@ -72,17 +81,67 @@ export function client(platform, input, token, branch = "") {
       );
     return res.json();
   }
-  async function check() {
-    const info = await request();
+  function emptyRepository() {
+    return Error(
+      "仓库还没有分支。请在仓库首页创建 README.md 并提交一次，再点击「测试连接」。",
+    );
+  }
+  async function listBranches() {
+    const seen = new Set();
+    for (let page = 1; ; page++) {
+      let items;
+      try {
+        items = await request("/branches?per_page=100&page=" + page);
+      } catch (e) {
+        if (e.status === 409 && page === 1) throw emptyRepository();
+        if (e.status === 404)
+          e.message = "无法读取分支列表，请检查令牌的仓库内容读取权限";
+        throw e;
+      }
+      if (!Array.isArray(items) || items.some((item) => !item?.name))
+        throw Error("无法识别分支列表，请重试");
+      const before = seen.size;
+      for (const item of items) seen.add(item.name);
+      if (items.length < 100) break;
+      if (seen.size === before) throw Error("分支列表分页异常，请重试");
+    }
+    if (!seen.size) throw emptyRepository();
+    return [...seen];
+  }
+  async function check(discover = false) {
+    let info;
+    try {
+      info = await request();
+    } catch (e) {
+      if (e.status === 404)
+        e.message = "找不到仓库或令牌无权访问，请核对仓库地址及授权范围";
+      throw e;
+    }
     if (info.private !== true)
       throw Error("请使用私有数据仓库，避免公开学习记录");
-    branch =
-      branch.trim() || info.default_branch || (gitee ? "master" : "main");
-    if (info.size !== 0 || branch !== info.default_branch)
-      await request("/branches/" + encodeURIComponent(branch));
     if (!/^[1-9]\d*$/.test(String(info.id)))
       throw Error("无法核对仓库 ID，已停止同步");
-    return { repo, branch, repositoryId: String(info.id) };
+    const result = { repo, repositoryId: String(info.id) };
+    const preferred = info.default_branch;
+    branch = branch.trim() || preferred || "";
+    // Only enumerate all branches during discovery, not on each scheduled sync.
+    if (!discover && branch) {
+      try {
+        await request("/branches/" + encodeURIComponent(branch));
+        return { ...result, branch };
+      } catch (e) {
+        if (![404, 409].includes(e.status)) throw e;
+      }
+    }
+    const branches = await listBranches();
+    const defaultBranch = branches.includes(preferred) ? preferred : "";
+    if (discover) {
+      const selected = branches.includes(branch) ? branch : defaultBranch;
+      return { ...result, branch: selected, branches, defaultBranch };
+    }
+    if (!branches.includes(branch))
+      throw Error("所选分支不存在或已删除，请重新测试连接并选择分支");
+    return { ...result, branch };
   }
   async function read(ref = branch) {
     let f;
