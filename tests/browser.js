@@ -64,7 +64,8 @@ try {
   await click("交卷");
   await accept();
   await see("完整回顾");
-  await see("补刷未答 · 24");
+  await see("本次未答 24 题");
+  await see("补刷未答 ·");
   await expect(p.getByRole("button", { name: /重练错题 · 24/ })).toHaveCount(0);
   await click("历史");
   await see("模拟考试");
@@ -661,6 +662,15 @@ try {
     study.getByRole("button", { name, exact: true }).first().click();
   await press("跳过");
   await press("开始顺序练习");
+  await study.getByRole("button", { name: /题卡/ }).click();
+  await study.locator(".tiles button").nth(21).click();
+  await study.locator(".option").first().click();
+  await press("下一题");
+  await expect(study.locator("dialog[open]")).toContainText("尚未提交");
+  await press("取消");
+  await press("首页");
+  await expect(study.locator(".metrics b").last()).toHaveText("0 题");
+  await press("开始顺序练习");
   await press("下一题");
   await study
     .locator(".option")
@@ -699,8 +709,17 @@ try {
   await expect(study.locator(".tiles button")).toHaveCount(25);
   await press("交卷");
   await study.locator("dialog[open] .accept").click();
-  await expect(study.getByText("补刷未答 · 25", { exact: true })).toBeVisible();
+  await expect(study.getByText(/本次未答 25 题/)).toBeVisible();
+  await expect(study.getByText(/补刷未答 · 2[34]/)).toBeVisible();
   await press("我的");
+  await study.getByText("检查学习进度").click();
+  await expect(study.getByText(/查看重复题目 · 39 组/)).toBeVisible();
+  await press("重新计算进度");
+  await study.getByText("完全相同的题目共享进度").click();
+  await study.reload();
+  await press("我的");
+  await expect(study.getByLabel("完全相同的题目共享进度")).not.toBeChecked();
+  await study.getByLabel("完全相同的题目共享进度").check();
   await press("云端同步与备份");
   const legacyAll = {
     schema: "maogai-2023/1",
@@ -725,13 +744,11 @@ try {
       },
     ],
   };
-  await study
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "progress.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(legacyAll)),
-    });
+  await study.locator("input[type=file]").setInputFiles({
+    name: "progress.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(legacyAll)),
+  });
   await study.locator("dialog[open] .accept").click();
   await expect(study.getByText("导入成功", { exact: true })).toBeVisible();
   await press("首页");

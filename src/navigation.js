@@ -108,7 +108,12 @@ function pop({ state: s }) {
   index = s.i;
   restore(pages[index]);
 }
-export function ask(message, action = "确认", danger = false) {
+export function ask(
+  message,
+  action = "确认",
+  danger = false,
+  alternative = "",
+) {
   if (layer.value || pending) return Promise.resolve(false);
   return new Promise((resolve) => {
     let accepted = false;
@@ -120,6 +125,7 @@ export function ask(message, action = "确认", danger = false) {
       message,
       action,
       danger,
+      alternative,
       answer(ok) {
         if (pending) return;
         accepted = ok;

@@ -1229,3 +1229,13 @@ body {
     padding: 8px 10px;
   }
 }
+
+.tiles button.filled {
+  border: 2px dashed var(--primary, currentColor);
+}
+.confirm .flex {
+  flex-wrap: wrap;
+}
+.confirm button {
+  min-width: 5em;
+}

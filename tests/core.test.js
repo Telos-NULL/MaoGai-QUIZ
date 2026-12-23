@@ -263,15 +263,13 @@ function practice(n) {
     time: 100,
     pos: 0,
     name: "章节练习",
-    items: bank
-      .slice(0, n)
-      .map((q) => ({
-        id: q.id,
-        event: q.id,
-        order: Object.keys(q.o).join(""),
-        pick: q.a,
-        at: 10,
-      })),
+    items: bank.slice(0, n).map((q) => ({
+      id: q.id,
+      event: q.id,
+      order: Object.keys(q.o).join(""),
+      pick: q.a,
+      at: 10,
+    })),
   });
   return data;
 }
@@ -408,4 +406,75 @@ test("双平台识别公开、私有仓库，缺少可见性时停止", async ()
   } finally {
     global.fetch = before;
   }
+});
+
+import {
+  duplicates,
+  uniqueQuestions,
+  filled,
+  remainingBlanks,
+  recordAnswer,
+  recordSkip,
+} from "../src/study.js";
+test("重复题共享进度可逆，原题、成绩与事件不变", () => {
+  const d = practice(63),
+    s = d.sessions[0];
+  assert.equal(duplicates.length, 39);
+  assert.equal(uniqueQuestions(bank).length, 921);
+  s.items.push({ id: "1-29", pick: "", skippedAt: 4 });
+  const before = JSON.stringify(d);
+  for (const share of [true, false]) {
+    const p = coverage(d, records(d), share);
+    assert.equal(p.miss.has("1-29"), !share);
+    assert.equal(p.total + p.fresh.length + p.miss.size, 960);
+    assert.equal(filled(s, p), share);
+    assert.equal(remainingBlanks(s, p).length, share ? 0 : 1);
+    assert.equal(records(d).length, 63);
+  }
+  assert.equal(JSON.stringify(d), before);
+});
+test("新记录按轮次标识，旧记录按时间，补答清理跳过", () => {
+  const d = practice(3),
+    [x, y, z] = d.sessions[0].items;
+  d.round = { id: "second", n: 2, time: 100 };
+  x.roundId = "second";
+  y.at = 110;
+  y.roundId = "initial";
+  z.at = 101;
+  assert.deepEqual(
+    coverage(d, records(d)).current.map((r) => r.id),
+    [x.id, z.id],
+  );
+  delete y.at;
+  y.pick = "";
+  recordSkip(y, d);
+  assert.ok(coverage(d, records(d)).miss.has(y.id));
+  y.pick = "A";
+  recordAnswer(y, d, 12);
+  assert.equal(y.skippedAt, undefined);
+  assert.equal(y.skipRoundId, undefined);
+  assert.equal(coverage(d, records(d)).total, 3);
+});
+test("旧版批量跳过只作提示，考试空答被其他任务补齐后仍是原卷空答", () => {
+  const d = practice(3),
+    s = d.sessions[0];
+  for (const x of s.items) {
+    delete x.at;
+    x.pick = "";
+    x.skippedAt = 3;
+  }
+  s.items[2].skipRoundId = "initial";
+  assert.equal(coverage(d, records(d)).suspect.length, 2);
+  s.exam = true;
+  s.done = 5;
+  const copy = JSON.stringify(s);
+  const other = practice(3).sessions[0];
+  other.id = "other";
+  other.rev = "other";
+  d.sessions.push(other);
+  const p = coverage(d, records(d));
+  assert.equal(p.miss.size, 0);
+  assert.equal(remainingBlanks(s, p).length, 0);
+  assert.equal(s.items.filter((x) => answered(s, x)).length, 0);
+  assert.equal(JSON.stringify(s), copy);
 });

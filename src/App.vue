@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick } from "vue";
+import { triggerRef, nextTick } from "vue";
 import SelectMenu from "./components/SelectMenu.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
 import {
@@ -42,15 +42,36 @@ import {
   answered,
   complete,
   coverage,
+  covered,
+  filled,
+  canResumeByProgress,
+  remainingBlanks,
+  relatives,
+  duplicates,
+  uniqueQuestions,
+  recordSkip,
+  recordAnswer,
+  roundKey,
   daily,
   combo,
   dueAt,
   needsReview,
   strongPaper,
 } from "./study";
-import { bank, byId, chapters, types, shuffle, paper, uid } from "./core";
+import {
+  records,
+  bank,
+  byId,
+  chapters,
+  types,
+  shuffle,
+  paper,
+  uid,
+} from "./core";
 import {
   data,
+  plain,
+  replace,
   rows,
   counts,
   prefs,
@@ -143,11 +164,82 @@ const custom = ref(false),
 const sessions = computed(() =>
   [...data.value.sessions].sort((a, b) => b.time - a.time),
 );
-const pending = computed(() => sessions.value.filter((s) => !complete(s)));
+const unique = (qs) => uniqueQuestions(qs, prefs.value.shareDuplicates);
+const progress = computed(() =>
+  coverage(data.value, rows.value, prefs.value.shareDuplicates),
+);
+const archived = (s) => filled(s, progress.value);
+const closed = (s) => complete(s) || archived(s);
+const pending = computed(() => sessions.value.filter((s) => !closed(s)));
+const settled = (s, x) =>
+  canResumeByProgress(s) && covered(s, x, progress.value);
+const blank = (s, x) => !answered(s, x) && !settled(s, x);
+const detailRows = computed(() =>
+  detail.value
+    ? rows.value
+        .filter((r) =>
+          relatives(detail.value.id, prefs.value.shareDuplicates).includes(
+            r.id,
+          ),
+        )
+        .reverse()
+    : [],
+);
+const diagnostic = computed(() => {
+  const p = progress.value;
+  return {
+    actual: new Set(p.current.map((x) => x.id)).size,
+    unique: uniqueQuestions(p.current).length,
+    filled: sessions.value.filter(archived).length,
+    events:
+      data.value.sessions.reduce(
+        (n, s) =>
+          n +
+          (s.read || (s.exam && !s.done)
+            ? 0
+            : s.items.filter((x) => x.at && x.pick).length),
+        0,
+      ) - rows.value.length,
+  };
+});
+
+function recalculate() {
+  triggerRef(data);
+  notify("已按答题历史重新计算");
+}
+async function cleanSkips() {
+  if (
+    !(await ask(
+      "旧版跳题时可能将相邻题同时标为跳过。清除这些标记后，没有其他漏刷依据的题会回到未刷。将备份当前数据，保留作答和考试成绩。",
+      "清除疑似标记",
+      true,
+    ))
+  )
+    return;
+  if (syncing.value) return notify("请等待同步完成");
+  try {
+    const draft = plain(data.value);
+    const report = coverage(draft, records(draft), prefs.value.shareDuplicates);
+    const touched = new Set();
+    for (const { s, x } of report.suspect) {
+      delete x.skippedAt;
+      touched.add(s);
+    }
+    if (!touched.size) return notify("没有需要清理的标记");
+    for (const s of touched) {
+      s.parents.push(s.rev);
+      s.rev = uid();
+    }
+    await replace(draft, false);
+    notify("已清除 " + report.suspect.length + " 条标记，已备份原进度");
+  } catch (e) {
+    notify(e.message);
+  }
+}
 const recentTasks = computed(() =>
   pending.value.filter((s) => !s.track && s.name !== "顺序练习").slice(0, 3),
 );
-const progress = computed(() => coverage(data.value, rows.value));
+
 const roundNo = computed(() => data.value.round?.n || 1);
 const cardFilter = ref("全部");
 const cardItems = computed(() =>
@@ -156,7 +248,7 @@ const cardItems = computed(() =>
     .filter(
       ({ x }) =>
         cardFilter.value === "全部" ||
-        (cardFilter.value === "标记" ? x.flag : !answered(active.value, x)),
+        (cardFilter.value === "标记" ? x.flag : blank(active.value, x)),
     ),
 );
 function nextBlank() {
@@ -164,7 +256,7 @@ function nextBlank() {
   const start = review.value ? lookPos.value : s.pos;
   for (let n = 1; n <= s.items.length; n++) {
     const i = (start + n) % s.items.length;
-    if (!answered(s, s.items[i])) return jump(i);
+    if (blank(s, s.items[i])) return jump(i);
   }
   notify("已全部作答");
 }
@@ -189,10 +281,13 @@ function continueStudy() {
   const ids = new Set(group.map((q) => q.id));
   const task = pending.value.find(
     (s) =>
+      (!s.roundId || s.roundId === p.roundId) &&
       (s.track === roundNo.value ||
         (!data.value.round && s.name === "顺序练习")) &&
       s.items.some((x) => x.id === p.target.id && !x.at) &&
-      s.items.every((x) => x.at || x.skippedAt || ids.has(x.id)),
+      s.items.every(
+        (x) => x.at || x.skippedAt || ids.has(x.id) || settled(s, x),
+      ),
   );
   if (task) {
     task.pos = task.items.findIndex((x) => x.id === p.target.id);
@@ -232,7 +327,7 @@ const list = computed(() =>
       (historyType.value === "考试"
         ? s.exam
         : historyType.value === "未完成"
-          ? !complete(s)
+          ? !closed(s)
           : !s.exam),
   ),
 );
@@ -262,13 +357,14 @@ const mastered = (id) =>
   counts.value[id]?.streak >= (data.value.rule?.value || 3);
 const due = (id) => counts.value[id] && dueAt(counts.value[id]) <= now.value;
 const dueList = computed(() =>
-  bank
-    .filter((q) => due(q.id))
-    .sort((a, b) => dueAt(counts.value[a.id]) - dueAt(counts.value[b.id])),
+  unique(bank.filter((q) => due(q.id))).sort(
+    (a, b) => dueAt(counts.value[a.id]) - dueAt(counts.value[b.id]),
+  ),
 );
-const wrongList = computed(() => bank.filter((q) => wrong(q.id)));
+const wrongList = computed(() => unique(bank.filter((q) => wrong(q.id))));
 function dismiss(id) {
-  (data.value.dismissed ??= {})[id] = Date.now();
+  for (const other of relatives(id, prefs.value.shareDuplicates))
+    (data.value.dismissed ??= {})[other] = Date.now();
 }
 const rank = (q) =>
   (wrong(q.id) ? 100 : 0) +
@@ -317,7 +413,7 @@ const retries = computed(() => {
   const select = (fn) => s.items.filter(fn).map((x) => byId[x.id]);
   return [
     ["重练错题", select((x) => answered(s, x) && x.pick !== byId[x.id].a)],
-    ["补刷未答", select((x) => !answered(s, x))],
+    ["补刷未答", remainingBlanks(s, progress.value)],
     ["练习标记", select((x) => x.flag)],
   ];
 });
@@ -340,7 +436,7 @@ const allFilters = [
   "已掌握",
   "非全选多选",
 ];
-const pool = computed(() =>
+const filtered = computed(() =>
   bank.filter((q) => {
     const t = counts.value[q.id];
     return (
@@ -370,8 +466,19 @@ const pool = computed(() =>
     );
   }),
 );
+const pool = computed(() =>
+  page.value === "错题" ? unique(filtered.value) : filtered.value,
+);
+const fullChapter = computed(
+  () =>
+    page.value === "组卷" &&
+    mode.value === "章节练习" &&
+    sel.value.length === 1 &&
+    progress.value.parts[sel.value[0]].count ===
+      progress.value.parts[sel.value[0]].size,
+);
 const candidates = computed(() => {
-  const qs = pool.value;
+  const qs = exam.value ? uniqueQuestions(pool.value) : unique(pool.value);
   if (
     mode.value === "章节练习" &&
     filter.value === "全部" &&
@@ -379,7 +486,7 @@ const candidates = computed(() => {
     kind.value === "全部"
   ) {
     const rest = qs.filter((q) => !progress.value.done[q.id]);
-    if (rest.length) return rest;
+    return rest;
   }
   return qs;
 });
@@ -463,8 +570,8 @@ async function restore(state) {
   for (const [k, r] of Object.entries(fields)) r.value = state[k];
   if (["练习", "结果"].includes(page.value)) {
     if (!session) page.value = "历史";
-    else if (complete(session) && !review.value) page.value = "结果";
-    else if (!complete(session)) {
+    else if (closed(session) && !review.value) page.value = "结果";
+    else if (!closed(session)) {
       review.value = false;
       page.value = "练习";
     }
@@ -573,6 +680,12 @@ function create(qs, name, isExam = false, source = null, track = false) {
     name,
     exam: isExam,
     track: track ? roundNo.value : 0,
+    roundId: roundKey(data.value),
+    repeat:
+      !!source ||
+      name === "重新练习本章" ||
+      name === "单题练习" ||
+      name === "重练错题",
     timed: name === "限时挑战",
     eliminate: name === "错题消灭",
     read: name === "背题模式",
@@ -608,11 +721,20 @@ function touch(s = active.value) {
 }
 function open(s, look = false) {
   cardFilter.value = "全部";
-  if (!go(complete(s) && !look ? "结果" : "练习")) return;
+  if (
+    !look &&
+    !closed(s) &&
+    canResumeByProgress(s) &&
+    !blank(s, s.items[s.pos])
+  ) {
+    const next = s.items.findIndex((x) => blank(s, x));
+    if (next >= 0) s.pos = next;
+  }
+  if (!go(closed(s) && !look ? "结果" : "练习")) return;
   active.value = s;
   review.value = look;
   lastTick = now.value = Date.now();
-  if (complete(s) && !look) return;
+  if (closed(s) && !look) return;
   if (look) {
     lookPos.value = 0;
     return;
@@ -622,19 +744,64 @@ function open(s, look = false) {
   tick();
 }
 const lookPos = ref(0);
-function jump(i) {
-  if (card.value) return closeLayer(() => jump(i));
+async function checkDraft() {
+  const s = active.value,
+    x = item.value;
+  if (
+    s.exam ||
+    s.read ||
+    review.value ||
+    x.at ||
+    !x.pick ||
+    q.value.k !== "多选" ||
+    reveal.value
+  )
+    return true;
+  let action = prefs.value.multiLeave;
+  if (action === "ask") {
+    const result = await ask(
+      "这道多选题尚未提交。已选 " +
+        [...x.order]
+          .map((k, i) => (x.pick.includes(k) ? "ABCD"[i] : ""))
+          .join("、")
+          .replace(/、+/g, "、")
+          .replace(/^、|、$/g, "") +
+        "。",
+      "提交并继续",
+      false,
+      "暂时跳过",
+    );
+    if (!result || active.value !== s || s.done || x !== item.value)
+      return false;
+    action = result === true ? "auto" : "draft";
+  }
+  if (action === "auto") {
+    submit();
+    clearTimeout(autoTimer);
+    if (s.done) return false;
+  }
+  return true;
+}
+async function jump(i, forward = false) {
+  if (card.value) return closeLayer(() => jump(i, forward));
   if (i < 0 || i >= active.value.items.length) return;
+  if (!review.value && i === active.value.pos) return;
   clearTimeout(autoTimer);
+  if (!(await checkDraft())) return;
+  const viewed = reveal.value;
   reveal.value = false;
   card.value = false;
   if (review.value) lookPos.value = i;
   else {
     const s = active.value;
-    if (!s.read && !s.exam && i !== s.pos) {
-      const end = i > s.pos ? i : s.pos + 1;
-      for (let j = s.pos; j < end; j++)
-        if (!s.items[j].at) s.items[j].skippedAt = Date.now();
+    if (!s.read && !s.exam && forward) {
+      if (blank(s, item.value)) recordSkip(item.value, data.value);
+      while (i < s.items.length && settled(s, s.items[i])) i++;
+      if (i >= s.items.length) {
+        reveal.value = viewed;
+        touch();
+        return finish(s, false, true);
+      }
     }
     active.value.pos = i;
     touch();
@@ -666,17 +833,19 @@ function submit() {
   if (active.value.timed && Date.now() >= active.value.until)
     return finish(active.value, true);
   item.value.event = uid();
-  item.value.at = Date.now();
+  recordAnswer(item.value, data.value);
   touch();
   if (prefs.value.auto && item.value.pick === q.value.a)
     autoTimer = setTimeout(() => {
       if (active.value.track && complete(active.value)) finish(active.value);
-      else jump(active.value.pos + 1);
+      else jump(active.value.pos + 1, true);
     }, 750);
 }
-async function finish(s, timeout = false) {
+async function finish(s, timeout = false, draftChecked = false) {
   if (s.done) return;
-  const n = s.items.length - count(s);
+  if (!draftChecked && !timeout && s === active.value && !(await checkDraft()))
+    return;
+  const n = s.items.filter((x) => blank(s, x)).length;
   if (
     !timeout &&
     !(s.track && !n) &&
@@ -690,14 +859,17 @@ async function finish(s, timeout = false) {
     return;
   if (s.done) return;
   const end = Math.min(Date.now(), s.exam || s.timed ? s.until : Infinity);
-  // Ending a chapter early does not mean the user visited all later questions.
-  if (!s.exam && !s.read)
-    for (const [i, x] of s.items.entries())
-      if (!x.at && (i === s.pos || x.pick || x.skippedAt)) x.skippedAt = end;
+  if (!s.exam && !s.read && blank(s, s.items[s.pos]))
+    recordSkip(s.items[s.pos], data.value);
   if (s.timed) s.seconds = (end - s.start) / 1000;
   if (s.exam) {
     for (const x of s.items) {
-      x.at = end;
+      recordAnswer(x, data.value, end);
+      x.roundId =
+        s.roundId ??
+        (end >= (data.value.round?.time || 0)
+          ? roundKey(data.value)
+          : "initial");
       x.event = uid();
     }
     s.seconds = (end - s.start) / 1000;
@@ -749,7 +921,7 @@ function key(e) {
   if (e.key === "ArrowLeft") jump(p - 1);
   if (e.key === "ArrowRight" || e.key === " ") {
     e.preventDefault();
-    jump(p + 1);
+    jump(p + 1, true);
   }
   if (e.key === "Enter") {
     e.preventDefault();
@@ -1233,6 +1405,42 @@ const recent = computed(() =>
               为全部</label
             >
           </div>
+          <div class="box" v-if="fullChapter">
+            <strong>{{ chapter(sel[0]) }}本轮已完成</strong>
+            <p>
+              本章错题 {{ wrongList.filter((q) => q.c === sel[0]).length }} 题 ·
+              漏刷 0 题
+            </p>
+            <div class="flex">
+              <button
+                class="primary"
+                v-if="progress.target"
+                @click="continueStudy"
+              >
+                继续刷题 · {{ chapter(progress.target.c) }}
+              </button>
+              <button
+                @click="
+                  create(
+                    wrongList.filter((q) => q.c === sel[0]),
+                    '重练错题',
+                  )
+                "
+              >
+                重练本章错题
+              </button>
+              <button
+                @click="
+                  create(
+                    unique(bank.filter((q) => q.c === sel[0])),
+                    '重新练习本章',
+                  )
+                "
+              >
+                重新练习本章
+              </button>
+            </div>
+          </div>
           <small v-if="!pool.length">当前范围没有符合条件的题目。</small>
           <label
             ><input type="checkbox" v-model="prefs.random" />
@@ -1240,7 +1448,8 @@ const recent = computed(() =>
           >
           <button
             class="primary"
-            :disabled="!pool.length"
+            v-if="!fullChapter"
+            :disabled="page === '组卷' ? !candidates.length : !pool.length"
             @click="
               page === '组卷'
                 ? start()
@@ -1378,7 +1587,7 @@ const recent = computed(() =>
               <button
                 class="primary end"
                 v-if="(review ? lookPos : active.pos) < active.items.length - 1"
-                @click="jump((review ? lookPos : active.pos) + 1)"
+                @click="jump((review ? lookPos : active.pos) + 1, true)"
               >
                 下一题</button
               ><button
@@ -1405,22 +1614,24 @@ const recent = computed(() =>
                 {{ f }}
               </button>
               <button
-                @click="
-                  jump(active.items.findIndex((x) => !answered(active, x)))
-                "
-                :disabled="count(active) === active.items.length"
+                @click="jump(active.items.findIndex((x) => blank(active, x)))"
+                :disabled="!active.items.some((x) => blank(active, x))"
               >
                 首道未答
               </button>
               <button @click="nextBlank">下一未答</button>
             </div>
+            <p v-if="active.items.some((x) => settled(active, x))">
+              虚线框表示本轮已在其他题目或任务中补齐
+            </p>
             <div class="tiles">
               <button
                 v-for="{ x, i } in cardItems"
                 :key="i"
                 :class="{
                   marked: x.flag,
-                  skipped: !answered(active, x) && (x.skippedAt || active.done),
+                  skipped: blank(active, x) && (x.skippedAt || active.done),
+                  filled: settled(active, x),
                   current: i === (review ? lookPos : active.pos),
                   selected: active.exam && !review ? x.pick : x.seen,
                   correct:
@@ -1478,6 +1689,16 @@ const recent = computed(() =>
             <span v-if="active.name === '连对挑战'"
               >　最高连对 {{ combo(active).best }}</span
             >
+          </p>
+          <p
+            v-if="!active.read && count(active) < active.items.length"
+            class="box"
+          >
+            本次未答 {{ active.items.length - count(active) }} 题 · 本轮已覆盖
+            {{
+              active.items.filter((x) => covered(active, x, progress)).length
+            }}
+            题 · 仍需补刷 {{ retries[1][1].length }} 题
           </p>
           <p v-if="!active.read" v-for="k in types">
             {{ k }}　{{
@@ -1569,7 +1790,10 @@ const recent = computed(() =>
               ><span
                 v-if="sessions.some((t) => t.id === s.id && t.rev !== s.rev)"
                 >分歧版本 · </span
-              >{{ s.name }} {{ complete(s) ? "" : "· 未完成" }}</strong
+              >{{ s.name }}
+              {{
+                archived(s) ? "· 已补齐" : complete(s) ? "" : "· 未完成"
+              }}</strong
             ><small
               >{{ date(s.start) }} · {{ duration(s.seconds) }} ·
               {{ count(s) }} / {{ s.items.length }} 题</small
@@ -1637,7 +1861,65 @@ const recent = computed(() =>
           </div>
         </div>
         <div class="panel">
+          <details>
+            <summary>检查学习进度</summary>
+            <p>
+              本轮已刷 {{ progress.total }} · 未刷 {{ progress.fresh.length }} ·
+              漏刷 {{ progress.miss.size }}，合计
+              {{
+                progress.total + progress.fresh.length + progress.miss.size
+              }}
+              / {{ bank.length }}
+            </p>
+            <p>
+              实际提交过 {{ diagnostic.actual }} 个题号，按内容去重后
+              {{ diagnostic.unique }} 题。已补齐
+              {{ diagnostic.filled }} 个任务。
+            </p>
+            <p>
+              已忽略 {{ progress.obsolete.length }} 条已补答的跳过标记，已合并
+              {{ diagnostic.events }} 条重复作答事件。
+            </p>
+            <button @click="recalculate()">重新计算进度</button>
+            <details v-if="progress.suspect.length">
+              <summary>
+                疑似旧版批量跳过 · {{ progress.suspect.length }} 条
+              </summary>
+              <p>{{ progress.suspect.map(({ x }) => x.id).join("、") }}</p>
+              <button :disabled="syncing" @click="cleanSkips">
+                清除疑似标记
+              </button>
+            </details>
+            <details>
+              <summary>查看重复题目 · {{ duplicates.length }} 组</summary>
+              <button
+                v-for="ids in duplicates"
+                :key="ids[0]"
+                @click="showDetail(byId[ids[0]])"
+              >
+                {{ ids.join(" ↔ ") }}
+              </button>
+            </details>
+          </details>
+        </div>
+        <div class="panel">
           <h2>偏好设置</h2>
+          <label
+            ><input
+              type="checkbox"
+              v-model="prefs.shareDuplicates"
+            />完全相同的题目共享进度</label
+          >
+          <p>保留全部原题号和历史成绩。关闭后按原题号独立统计。</p>
+          <SelectMenu
+            title="多选题切换"
+            v-model="prefs.multiLeave"
+            :options="[
+              { value: 'ask', label: '提醒提交' },
+              { value: 'auto', label: '自动提交' },
+              { value: 'draft', label: '保留草稿' },
+            ]"
+          />
           <label
             >每日目标
             <input
@@ -1770,8 +2052,26 @@ const recent = computed(() =>
       <section class="panel modal">
         <button @click="closeLayer()">关闭</button>
         <h3>{{ detail.t }}</h3>
-        <p v-for="r in rows.filter((r) => r.id === detail.id).reverse()">
-          {{ date(r.at) }} · {{ r.name }} ·
+        <p>
+          {{ relatives(detail.id, prefs.shareDuplicates).join(" ↔ ") }} · 本轮{{
+            progress.done[detail.id]
+              ? "已刷"
+              : progress.miss.has(detail.id)
+                ? "漏刷"
+                : "未刷"
+          }}
+          · 累计 {{ detailRows.length }} 次，答错
+          {{ counts[detail.id]?.wrong || 0 }} 次
+        </p>
+        <p v-for="r in detailRows">
+          {{ r.id }} ·
+          {{
+            r.roundId === progress.roundId ||
+            (!r.roundId && r.at >= progress.since)
+              ? "本轮"
+              : "往轮"
+          }}
+          · {{ date(r.at) }} · {{ r.name }} ·
           {{ [...r.pick].map((k) => detail.o[k]).join("、") || "未答" }} ·
           {{ r.ok ? "正确" : "错误" }}
         </p>

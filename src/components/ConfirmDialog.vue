@@ -16,6 +16,9 @@ onMounted(() => dialog.value.showModal());
       <h3 id="prompt-title">请确认操作</h3>
       <p>{{ question.message }}</p>
       <div class="flex">
+        <button v-if="question.alternative" @click="question.answer('skip')">
+          {{ question.alternative }}
+        </button>
         <button autofocus @click="question.answer(false)">取消</button>
         <button
           class="accept"

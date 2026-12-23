@@ -118,6 +118,9 @@ export function validate(data) {
         typeof x.pick !== "string" ||
         !/^[ABCD]*$/.test(x.pick) ||
         !x.event ||
+        [x.roundId, x.skipRoundId].some(
+          (v) => v != null && typeof v !== "string",
+        ) ||
         (x.skippedAt != null && !Number.isFinite(x.skippedAt)) ||
         (x.at && !Number.isFinite(x.at))
       )

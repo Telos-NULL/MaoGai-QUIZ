@@ -13,8 +13,8 @@ import {
   undo,
   replace,
 } from "./store";
-import { needsReview } from "./study";
-import { records, stats } from "./core";
+import { learningStats, uniqueQuestions, needsReview } from "./study";
+import { records, bank } from "./core";
 import { names, detect, repoUrl } from "./sync/platform";
 import { binding } from "./sync/plan";
 import {
@@ -87,11 +87,14 @@ const intervals = [1, 3, 5, 10, 15, 30, 60];
 function totals(d) {
   if (!d) return [];
   const r = records(d),
-    c = Object.entries(stats(r));
+    c = learningStats(r, prefs.value.shareDuplicates);
   return [
     r.length,
-    c.length,
-    c.filter(([id, t]) => needsReview(d, id, t)).length,
+    Object.keys(c).length,
+    uniqueQuestions(
+      bank.filter((q) => needsReview(d, q.id, c[q.id])),
+      prefs.value.shareDuplicates,
+    ).length,
     Object.values(d.stars).filter((s) => s.on).length,
     d.sessions.filter((s) => s.exam && s.done).length,
   ];

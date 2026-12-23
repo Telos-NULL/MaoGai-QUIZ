@@ -1,9 +1,10 @@
+import { learningStats } from "./study.js";
 import { ask } from "./navigation";
 import { fingerprint, migrate } from "./sync/plan.js";
 import { ref, watch, computed } from "vue";
 import { protect, unprotect } from "./vault.js";
 import { openDB } from "idb";
-import { empty, records, stats, validate, merge } from "./core";
+import { empty, records, validate, merge } from "./core";
 const db = openDB("MaoGai-QUIZ-2023", 1, {
   upgrade(d) {
     d.createObjectStore("kv");
@@ -14,9 +15,13 @@ export const data = ref(empty()),
   ready = ref(false),
   error = ref("");
 export const rows = computed(() => records(data.value)),
-  counts = computed(() => stats(rows.value));
+  counts = computed(() =>
+    learningStats(rows.value, prefs.value.shareDuplicates),
+  );
 export const plain = (x) => JSON.parse(JSON.stringify(x));
 export const prefs = ref({
+  shareDuplicates: true,
+  multiLeave: "ask",
   themeMode: "system",
   themeAnimation: true,
   font: 18,
@@ -49,6 +54,8 @@ function snapshot() {
     providers,
   } = prefs.value;
   const safe = {
+    shareDuplicates: prefs.value.shareDuplicates,
+    multiLeave: prefs.value.multiLeave,
     themeMode,
     themeAnimation,
     font,
