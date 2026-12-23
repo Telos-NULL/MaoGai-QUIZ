@@ -74,7 +74,6 @@ async function toggleBoard() {
     c.files.publicBoard = true;
   }
   c.files.enabled = true;
-  c.boardKey = "";
 }
 const example = computed(
   () => "https://" + platform.value + ".com/用户名/MaoGai-Data",
@@ -582,7 +581,8 @@ async function upload(e) {
           </div>
         </template>
         <p>
-          看板仅更新专属标记区域。已有自定义内容时，点击下方按钮确认追加。关闭看板不会删除已发布的内容。
+          启用后，智能同步和推送会直接覆盖个人数据仓库的整个
+          README.md，包括自定义内容。关闭后停止更新，保留已发布的文件。
         </p>
         <button @click="run('智能', { refreshFiles: true })">
           立即更新远端文件

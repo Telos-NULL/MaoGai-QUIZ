@@ -179,16 +179,23 @@ try {
     sha: "custom",
     content: Buffer.from("# 我的笔记\n保留此处").toString("base64"),
   };
-  await p.locator(".file-options summary").click();
-  await click("立即更新远端文件");
-  await expect(p.locator("dialog[open]")).toContainText("保留原文");
-  await accept();
+  await p.clock.fastForward(301000);
   await expect.poll(() => boardWrites).toBe(2);
-  expect(Buffer.from(board.content, "base64").toString()).toMatch(
-    /^# 我的笔记\n保留此处[\s\S]*MAOGAI-QUIZ:START/,
-  );
-  await p.locator(".file-options summary").click();
+  await expect(p.locator("dialog[open]")).toHaveCount(0);
   await expect(p.locator(".sync-settings .full")).toBeEnabled();
+  const generated = Buffer.from(board.content, "base64").toString();
+  expect(generated).toMatch(/^# 毛概刷题/);
+  expect(generated).not.toMatch(/我的笔记|保留此处|MAOGAI-QUIZ:/);
+  await p.locator(".sync-settings .full").click();
+  await expect(p.locator(".sync-settings .full")).toBeEnabled();
+  expect(boardWrites).toBe(2);
+  board = {
+    sha: "broken",
+    content: Buffer.from("<!-- MAOGAI-QUIZ:START -->").toString("base64"),
+  };
+  await p.locator(".sync-settings .full").click();
+  await expect.poll(() => boardWrites).toBe(3);
+  expect(Buffer.from(board.content, "base64").toString()).toBe(generated);
   await p.locator(".file-options summary").click();
   await p.getByLabel("考试统计", { exact: true }).uncheck();
   boardDenied = true;
@@ -197,7 +204,7 @@ try {
   expect(JSON.parse(decoded())).toEqual(beforeFormat);
   boardDenied = false;
   await click("立即更新远端文件");
-  await expect.poll(() => boardWrites).toBe(3);
+  await expect.poll(() => boardWrites).toBe(4);
   expect(Buffer.from(board.content, "base64").toString()).not.toContain(
     "考试统计",
   );
@@ -766,7 +773,29 @@ try {
   await press("开始顺序练习");
   await study.getByRole("button", { name: /题卡/ }).click();
   await study.locator(".tiles button").nth(21).click();
+  const submitButton = study.getByRole("button", {
+    name: "提交答案",
+    exact: true,
+  });
+  await expect(study.locator(".kind-label")).toHaveText("多选题");
+  await expect(submitButton).toBeDisabled();
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await study.setViewportSize({ width, height: 844 });
+    const submit = await submitButton.boundingBox();
+    const next = await study.locator(".actions .primary").boundingBox();
+    expect(submit.x).toBeCloseTo(next.x, 0);
+    expect(submit.width).toBe(next.width);
+    expect(submit.y + submit.height).toBeLessThan(next.y);
+    expect(
+      await study.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
+  await study.setViewportSize({ width: 390, height: 844 });
   await study.locator(".option").first().click();
+  await expect(submitButton).toBeEnabled();
+  await expect(study.locator(".pick-count")).toHaveText("已选 1 项");
   await press("下一题");
   await expect(study.locator("dialog[open]")).toContainText("尚未提交");
   await press("取消");

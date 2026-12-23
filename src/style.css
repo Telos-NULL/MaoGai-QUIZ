@@ -326,9 +326,142 @@ button.bad {
   font-size: 14px;
   margin-left: 12px;
 }
-.actions {
-  margin-top: 22px;
+.exercise {
+  --action-width: 108px;
 }
+.exercise-meta small {
+  flex: 1;
+  min-width: 0;
+}
+.exercise-meta button {
+  padding: 10px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.kind-label {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  padding: 4px 11px;
+  border-radius: 8px;
+  white-space: nowrap;
+  color: #175799;
+  background: #e6f1ff;
+}
+.exercise[data-kind="多选"] .kind-label {
+  color: #984000;
+  background: #ffebce;
+}
+.exercise[data-kind="判断"] .kind-label {
+  color: #6036a0;
+  background: #f0e9ff;
+}
+.dark .kind-label {
+  color: #a6d5ff;
+  background: #193e5e;
+}
+.dark .exercise[data-kind="多选"] .kind-label {
+  color: #ffca82;
+  background: #543519;
+}
+.dark .exercise[data-kind="判断"] .kind-label {
+  color: #d6bdff;
+  background: #3f3259;
+}
+.exercise .option b {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+}
+.exercise[data-kind="单选"] .option b {
+  border-radius: 50%;
+}
+.exercise[data-kind="多选"] .option b {
+  border-radius: 7px;
+}
+.exercise[data-kind="判断"] .option b {
+  border-radius: 4px;
+}
+.answer-actions,
+.actions {
+  flex-wrap: nowrap;
+}
+.answer-actions {
+  margin-top: 8px;
+}
+.actions {
+  margin-top: 16px;
+}
+.answer-actions button,
+.actions button {
+  min-height: 44px;
+  white-space: nowrap;
+}
+.answer-actions button,
+.actions .primary {
+  width: var(--action-width);
+  flex: none;
+  padding-inline: 4px;
+}
+.pick-count {
+  margin-left: auto;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.submit-answer {
+  transition:
+    background-color 0.16s,
+    color 0.16s,
+    transform 0.16s;
+}
+.submit-answer:disabled {
+  cursor: not-allowed;
+  background: var(--bg);
+  color: var(--sub);
+  opacity: 1;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+@media (max-width: 620px) {
+  .exercise {
+    --action-width: 92px;
+  }
+  .kind-label {
+    font-size: 15px;
+    padding: 4px 8px;
+  }
+  .exercise .actions button,
+  .exercise .answer-actions button {
+    padding-inline: 5px;
+  }
+  .exercise .actions button:nth-child(2) {
+    font-size: 14px;
+    white-space: normal;
+    line-height: 1.3;
+  }
+}
+@media (max-width: 370px) {
+  .exercise {
+    --action-width: 78px;
+  }
+  .exercise .actions button,
+  .exercise .answer-actions button {
+    font-size: 14px;
+    padding-inline: 3px;
+  }
+  .pick-count {
+    font-size: 12px;
+  }
+  .exercise-meta small {
+    font-size: 12px;
+  }
+}
+
 .tiles {
   display: grid;
   grid-template-columns: repeat(5, 1fr);

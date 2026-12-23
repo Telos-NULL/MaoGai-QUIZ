@@ -1619,17 +1619,25 @@ const recent = computed(() =>
             {{ active.exam ? "交卷" : "结束练习" }}
           </button>
         </div>
-        <div class="exercise">
+        <div class="exercise" :data-kind="q.k">
           <div class="panel">
             <p v-if="active.name === '连对挑战'">
               当前连对 {{ combo(active).run }} · 最佳 {{ combo(active).best }}
             </p>
-            <div class="flex">
-              <small>{{ chapter(q.c) }} · 原题 {{ q.n }}　{{ q.k }}题</small
-              ><button class="end" @click="toggle(q.id)">
+            <div class="flex exercise-meta">
+              <strong class="kind-label">{{ q.k }}题</strong>
+              <small>{{ chapter(q.c) }} · 原题 {{ q.n }}</small>
+              <button
+                class="end"
+                aria-label="收藏本题"
+                :aria-pressed="!!star(q.id)"
+                @click="toggle(q.id)"
+              >
                 <Star :fill="star(q.id) ? 'orange' : 'none'" /></button
               ><button
                 v-if="!review"
+                aria-label="标记本题"
+                :aria-pressed="!!item.flag"
                 :class="{ selected: item.flag }"
                 @click="
                   item.flag = !item.flag;
@@ -1669,10 +1677,20 @@ const recent = computed(() =>
               }}　正确答案 <b>{{ answer(item) }}</b>
               <button @click="showDetail(q)">本题记录</button>
             </div>
-            <div v-else-if="!active.exam" class="flex">
-              <button v-if="q.k === '多选'" class="primary" @click="submit">
-                提交答案</button
-              ><button @click="reveal = true">查看答案</button>
+            <div v-else-if="!active.exam" class="flex answer-actions">
+              <button @click="reveal = true">查看答案</button>
+              <template v-if="q.k === '多选'">
+                <span role="status" class="pick-count">{{
+                  item.pick ? "已选 " + item.pick.length + " 项" : "尚未选择"
+                }}</span>
+                <button
+                  class="primary submit-answer"
+                  :disabled="!item.pick"
+                  @click="submit"
+                >
+                  提交答案
+                </button>
+              </template>
             </div>
             <div class="flex actions">
               <button @click="jump((review ? lookPos : active.pos) - 1)">

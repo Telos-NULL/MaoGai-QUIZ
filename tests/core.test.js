@@ -498,7 +498,7 @@ test("整章任务关联同轮较早的跨设备作答，主动重练和计时�
     assert.equal(filled({ ...s, ...flags }, p), false);
 });
 
-import { renderBoard, mergeBoard } from "../src/sync/board.js";
+import { renderBoard } from "../src/sync/board.js";
 import { fileDefaults } from "../src/sync/plan.js";
 import { serializeProgress } from "../src/core.js";
 test("学习看板统计真实进度、分数和重复题，不输出任务名及令牌", () => {
@@ -518,18 +518,11 @@ test("学习看板统计真实进度、分数和重复题，不输出任务名�
   );
   assert.equal(renderBoard(d, fileDefaults()), board);
 });
-test("README 保留自定义前后文，重复标记拒写，默认标题可初始化", () => {
+test("看板为完整 Markdown，预览与文件一致且无旧版区域标记", () => {
   const md = renderBoard(empty(), fileDefaults());
-  const merge = (text) => mergeBoard(text, md, "user/data");
-  assert.equal(merge("# Data\n").confirm, false);
-  const original = "# 个人笔记\r\n内容";
-  const result = merge(original);
-  assert.equal(result.confirm, true);
-  assert.ok(result.text.startsWith(original));
-  const text = result.text + "\n后记";
-  assert.deepEqual(merge(text), { text, confirm: false });
-  assert.throws(() => merge(text + md), /标记/);
-  assert.throws(() => merge("<!-- MAOGAI-QUIZ:START -->"), /标记/);
+  assert.ok(md.startsWith("# 毛概刷题 · 学习档案\n"));
+  assert.doesNotMatch(md, /MAOGAI-QUIZ:|区域外/);
+  assert.ok(md.endsWith("\n"));
 });
 test("两平台兼容单行及大型多行进度，README 创建及更新使用对应版本", async () => {
   const original = global.fetch;

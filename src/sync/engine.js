@@ -12,7 +12,7 @@ import {
   date,
 } from "../store.js";
 import { client, names } from "./platform.js";
-import { renderBoard, mergeBoard } from "./board.js";
+import { renderBoard } from "./board.js";
 import {
   fingerprint,
   plan,
@@ -243,23 +243,12 @@ function log(text) {
     ...b.log,
   ].slice(0, 50);
 }
-async function updateBoard(api, b, target, files, manual, job) {
+async function updateBoard(api, target, files, job) {
   const old = await api.readBoard();
   job.signal.throwIfAborted();
   const board = renderBoard(target, files, prefs.value.shareDuplicates);
-  const next = mergeBoard(old?.text, board, b.repo);
-  if (next.text === old?.text) return "";
-  if (
-    next.confirm &&
-    (!manual ||
-      !(await ask(
-        "README.md 已有自定义内容。保留原文并在末尾追加学习看板？",
-        "追加看板",
-      )))
-  )
-    return "已有自定义 README，请在远端文件设置中确认追加";
-  job.signal.throwIfAborted();
-  await api.writeBoard(next.text, old?.sha);
+  if (board === old?.text) return "";
+  await api.writeBoard(board, old?.sha);
   return "已更新 README";
 }
 async function operation(
@@ -384,7 +373,6 @@ async function operation(
     if (changed) {
       Object.assign(b, {
         files: fileDefaults(),
-        boardKey: "",
         last: 0,
         checked: 0,
         sha: "",
@@ -502,31 +490,15 @@ async function operation(
     log(details.join(" · "));
   }
   let boardNote = "";
-  const boardKey = JSON.stringify([sha, files, prefs.value.shareDuplicates]);
-  if (
-    mode !== "拉取" &&
-    sha &&
-    files.enabled &&
-    (!isPublic || files.publicBoard) &&
-    (!reason || upload || b.boardKey !== boardKey)
-  ) {
+  if (mode !== "拉取" && files.enabled && (!isPublic || files.publicBoard)) {
     try {
-      boardNote = await updateBoard(
-        api,
-        b,
-        upload ? target : cloud,
-        files,
-        refreshFiles,
-        job,
-      );
+      boardNote = await updateBoard(api, upload ? target : cloud, files, job);
       signal.throwIfAborted();
-      b.boardKey = boardKey;
     } catch (e) {
       signal.throwIfAborted();
       boardNote =
         "进度已同步，README 更新失败 · " +
         (e instanceof TypeError ? "请检查网络" : e.message);
-      b.boardKey = "";
     } finally {
       job.writing = false;
     }

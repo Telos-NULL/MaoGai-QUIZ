@@ -5,8 +5,6 @@ import {
   uniqueQuestions,
   needsReview,
 } from "../study.js";
-const start = "<!-- MAOGAI-QUIZ:START -->",
-  end = "<!-- MAOGAI-QUIZ:END -->";
 const percent = (n, d) => (d ? Math.round((n * 1000) / d) / 10 + "%" : "—");
 const score = (n) => String(Math.round(n * 100) / 100);
 const name = (i) => (i ? "第" + "一二三四五六七八"[i - 1] + "章" : "导论");
@@ -14,7 +12,6 @@ export function renderBoard(data, files, share = true) {
   const rows = records(data),
     p = coverage(data, rows, share);
   const lines = [
-    start,
     "# 毛概刷题 · 学习档案",
     "",
     "[进入刷题网页](https://zzzccchhh.github.io/MaoGai-QUIZ/) · [项目源码](https://github.com/zzzccchhh/MaoGai-QUIZ)",
@@ -120,34 +117,8 @@ export function renderBoard(data, files, share = true) {
     "## 文件说明",
     "",
     "- `progress.json` 保存明文学习记录，供多设备同步和历史恢复使用。",
-    "- `README.md` 的标记区域由毛概刷题自动更新，请在区域外添加个人笔记。",
+    "- `README.md` 由毛概刷题自动生成，同步时会覆盖整个文件。",
     "",
-    end,
   );
   return lines.join("\n");
-}
-export function mergeBoard(original, board, repo) {
-  const text = original ?? "";
-  const i = text.indexOf(start),
-    j = text.indexOf(end);
-  if (i !== -1 || j !== -1) {
-    if (
-      i < 0 ||
-      j < i ||
-      i !== text.lastIndexOf(start) ||
-      j !== text.lastIndexOf(end)
-    )
-      throw Error("README 标记不完整或重复，已保留原文");
-    return {
-      text: text.slice(0, i) + board + text.slice(j + end.length),
-      confirm: false,
-    };
-  }
-  const title = text.trim().replace(/^#\s+/, "").trim();
-  if (
-    !text.trim() ||
-    title.toLowerCase() === repo.split("/").at(-1).toLowerCase()
-  )
-    return { text: board + "\n", confirm: false };
-  return { text: text + "\n\n" + board + "\n", confirm: true };
 }
