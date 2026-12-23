@@ -497,3 +497,94 @@ test("整章任务关联同轮较早的跨设备作答，主动重练和计时�
   ])
     assert.equal(filled({ ...s, ...flags }, p), false);
 });
+
+import { renderBoard, mergeBoard } from "../src/sync/board.js";
+import { fileDefaults } from "../src/sync/plan.js";
+import { serializeProgress } from "../src/core.js";
+test("学习看板统计真实进度、分数和重复题，不输出任务名及令牌", () => {
+  const d = practice(63);
+  const s = d.sessions[0];
+  s.name = "private-note";
+  s.exam = true;
+  s.done = 100;
+  s.points = [4, 4, 4];
+  const board = renderBoard(d, fileDefaults());
+  assert.match(board, /64 \/ 960/);
+  assert.match(board, /\| 1 \| 252 \| 252 \| 252 \|/);
+  assert.doesNotMatch(board, /private-note|最近作答/);
+  assert.match(
+    renderBoard(d, { ...fileDefaults(), recent: true }, false),
+    /63 \/ 960/,
+  );
+  assert.equal(renderBoard(d, fileDefaults()), board);
+});
+test("README 保留自定义前后文，重复标记拒写，默认标题可初始化", () => {
+  const md = renderBoard(empty(), fileDefaults());
+  const merge = (text) => mergeBoard(text, md, "user/data");
+  assert.equal(merge("# Data\n").confirm, false);
+  const original = "# 个人笔记\r\n内容";
+  const result = merge(original);
+  assert.equal(result.confirm, true);
+  assert.ok(result.text.startsWith(original));
+  const text = result.text + "\n后记";
+  assert.deepEqual(merge(text), { text, confirm: false });
+  assert.throws(() => merge(text + md), /标记/);
+  assert.throws(() => merge("<!-- MAOGAI-QUIZ:START -->"), /标记/);
+});
+test("两平台兼容单行及大型多行进度，README 创建及更新使用对应版本", async () => {
+  const original = global.fetch;
+  const d = practice(960);
+  for (let i = 0; i < 8; i++)
+    d.sessions.push({ ...d.sessions[0], id: "copy" + i, rev: "rev" + i });
+  const pretty = serializeProgress(d);
+  assert.ok(pretty.length > 1048576);
+  try {
+    for (const platform of ["gitee", "github"]) {
+      const api = client(
+        platform,
+        "user/data",
+        platform === "gitee" ? "mock" : "github_pat_test",
+        "study",
+      );
+      const files = new Map([
+        [
+          "progress.json",
+          {
+            sha: "old",
+            content: Buffer.from(JSON.stringify(d)).toString("base64"),
+          },
+        ],
+      ]);
+      global.fetch = async (url, opts) => {
+        const key = new URL(url).pathname.split("/").pop();
+        const current = files.get(key);
+        if (opts.method === "GET")
+          return current
+            ? Response.json(current)
+            : Response.json({}, { status: 404 });
+        const body = JSON.parse(opts.body);
+        assert.equal(body.branch, "study");
+        assert.equal(body.sha, current?.sha);
+        assert.equal(
+          opts.method,
+          platform === "gitee" && !current ? "POST" : "PUT",
+        );
+        const file = { sha: "new", content: body.content };
+        files.set(key, file);
+        return Response.json({ content: file });
+      };
+      assert.equal((await api.read()).compact, true);
+      await api.write(d, "old");
+      const restored = await api.read();
+      assert.equal(restored.compact, false);
+      assert.deepEqual(restored.data, d);
+      assert.equal(await api.readBoard(), null);
+      await api.writeBoard("# 统计\n");
+      const old = await api.readBoard();
+      await api.writeBoard(old.text + "更新", old.sha);
+      assert.equal((await api.readBoard()).text, "# 统计\n更新");
+    }
+  } finally {
+    global.fetch = original;
+  }
+});

@@ -89,6 +89,9 @@ try {
     "true",
   );
   await p.locator(".providers button").filter({ hasText: "GitHub" }).click();
+  let board = null,
+    boardWrites = 0,
+    boardDenied = false;
   let file = null,
     githubPrivate = true,
     githubId = 123,
@@ -102,6 +105,18 @@ try {
     if (r.url().includes("/branches/"))
       return route.fulfill({ json: { name: "main" } });
     if (denied) return route.fulfill({ status: 401, json: {} });
+    if (r.url().includes("/contents/README.md")) {
+      if (r.method() === "PUT") {
+        if (boardDenied) return route.fulfill({ status: 403, json: {} });
+        boardWrites++;
+        board = {
+          sha: "readme-" + boardWrites,
+          content: r.postDataJSON().content,
+        };
+        return route.fulfill({ json: { content: board } });
+      }
+      return route.fulfill({ status: board ? 200 : 404, json: board || {} });
+    }
     if (r.method() === "PUT") {
       file = { sha: "abc", content: r.postDataJSON().content };
       return route.fulfill({ json: { content: file } });
@@ -142,12 +157,67 @@ try {
   await p.locator('input[value="device"]').check();
   await click("绑定并保存");
   await see("推送完成");
+  await expect.poll(() => boardWrites).toBe(1);
+  const decoded = () => Buffer.from(file.content, "base64").toString();
+  expect(decoded()).toContain('\n  "schema"');
+  const beforeFormat = JSON.parse(decoded());
+  expect(Buffer.from(board.content, "base64").toString()).toContain("学习概览");
+  file = {
+    sha: "old-format",
+    content: Buffer.from(JSON.stringify(beforeFormat)).toString("base64"),
+  };
+  await p.locator(".sync-settings .full").click();
+  await expect(p.getByRole("status")).toContainText("排版更新");
+  expect(JSON.parse(decoded())).toEqual(beforeFormat);
+  expect(decoded()).toContain('\n  "schema"');
+  expect(boardWrites).toBe(1);
+  await p.locator(".file-options summary").click();
+  await click("预览 README");
+  await expect(p.locator(".file-options pre")).toContainText("章节进度");
+  await p.locator(".file-options summary").click();
+  board = {
+    sha: "custom",
+    content: Buffer.from("# 我的笔记\n保留此处").toString("base64"),
+  };
+  await p.locator(".file-options summary").click();
+  await click("立即更新远端文件");
+  await expect(p.locator("dialog[open]")).toContainText("保留原文");
+  await accept();
+  await expect.poll(() => boardWrites).toBe(2);
+  expect(Buffer.from(board.content, "base64").toString()).toMatch(
+    /^# 我的笔记\n保留此处[\s\S]*MAOGAI-QUIZ:START/,
+  );
+  await p.locator(".file-options summary").click();
+  await expect(p.locator(".sync-settings .full")).toBeEnabled();
+  await p.locator(".file-options summary").click();
+  await p.getByLabel("考试统计", { exact: true }).uncheck();
+  boardDenied = true;
+  await click("立即更新远端文件");
+  await expect(p.getByRole("status")).toContainText("README 更新失败");
+  expect(JSON.parse(decoded())).toEqual(beforeFormat);
+  boardDenied = false;
+  await click("立即更新远端文件");
+  await expect.poll(() => boardWrites).toBe(3);
+  expect(Buffer.from(board.content, "base64").toString()).not.toContain(
+    "考试统计",
+  );
+  await p.locator(".file-options summary").click();
   githubPrivate = false;
   await p.clock.fastForward(301000);
   await expect(p.getByRole("status")).toContainText("仓库已公开");
   await p.locator(".sync-settings .full").click();
   await accept();
   await expect(p.getByRole("status")).toContainText("无需更新");
+  await p.locator(".file-options summary").click();
+  const boardOption = p.getByLabel("自动生成 README 学习看板");
+  await expect(boardOption).not.toBeChecked();
+  await boardOption.click();
+  await expect(p.locator("dialog[open]")).toContainText("公共仓库首页");
+  await accept();
+  await expect(boardOption).toBeChecked();
+  await boardOption.click();
+  await expect(boardOption).not.toBeChecked();
+  await p.locator(".file-options summary").click();
   githubId = 999;
   await p.locator(".sync-settings .full").click();
   await see("仓库 ID 已变化");
@@ -311,6 +381,13 @@ try {
   };
   await p.locator("header .sync-shortcut").click();
   await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
+  expect(methods).toEqual(["POST", "PUT"]);
+  expect(JSON.parse(Buffer.from(giteeFile.content, "base64"))).toEqual(
+    personal,
+  );
+  await p.locator("header .sync-shortcut").click();
+  await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
+  expect(methods).toEqual(["POST", "PUT"]);
   await expect(p.locator(".hero h1")).toContainText("第一章");
   await expect(
     p.locator(".line").filter({ hasText: "导论" }).first(),
@@ -351,9 +428,9 @@ try {
   await see("回答正确");
   await click("结束练习");
   await accept();
-  await expect.poll(() => methods.length).toBe(3);
+  await expect.poll(() => methods.length).toBe(4);
   await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
-  expect(methods).toEqual(["POST", "PUT", "PUT"]);
+  expect(methods).toEqual(["POST", "PUT", "PUT", "PUT"]);
   expect(
     JSON.parse(Buffer.from(giteeFile.content, "base64")).sessions.at(-1)
       .items[0].pick,

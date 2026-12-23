@@ -12,7 +12,14 @@ import {
   date,
 } from "../store.js";
 import { client, names } from "./platform.js";
-import { fingerprint, plan, summary, retryDelay } from "./plan.js";
+import { renderBoard, mergeBoard } from "./board.js";
+import {
+  fingerprint,
+  plan,
+  summary,
+  retryDelay,
+  fileDefaults,
+} from "./plan.js";
 import { empty } from "../core.js";
 
 export const platform = computed(() => prefs.value.activeProvider);
@@ -236,7 +243,30 @@ function log(text) {
     ...b.log,
   ].slice(0, 50);
 }
-async function operation(mode, { reason, form, overwrite, refId }, job) {
+async function updateBoard(api, b, target, files, manual, job) {
+  const old = await api.readBoard();
+  job.signal.throwIfAborted();
+  const board = renderBoard(target, files, prefs.value.shareDuplicates);
+  const next = mergeBoard(old?.text, board, b.repo);
+  if (next.text === old?.text) return "";
+  if (
+    next.confirm &&
+    (!manual ||
+      !(await ask(
+        "README.md 已有自定义内容。保留原文并在末尾追加学习看板？",
+        "追加看板",
+      )))
+  )
+    return "已有自定义 README，请在远端文件设置中确认追加";
+  job.signal.throwIfAborted();
+  await api.writeBoard(next.text, old?.sha);
+  return "已更新 README";
+}
+async function operation(
+  mode,
+  { reason, form, overwrite, refId, refreshFiles },
+  job,
+) {
   const { signal, report } = job;
   signal.throwIfAborted();
   const b = config.value;
@@ -259,7 +289,10 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
   const sameRepo = b.repositoryId === info.repositoryId;
   if (sameRepo) {
     b.visibility = info.visibility;
-    if (info.visibility === "私有") b.publicApproved = false;
+    if (info.visibility === "私有") {
+      b.publicApproved = false;
+      b.files.publicBoard = false;
+    }
   }
   const isPublic = info.visibility === "公共";
   if (mode !== "测试" && isPublic && (!sameRepo || !b.publicApproved)) {
@@ -350,6 +383,8 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
     Object.assign(b, info, { mode: form.mode, publicApproved: isPublic });
     if (changed) {
       Object.assign(b, {
+        files: fileDefaults(),
+        boardKey: "",
         last: 0,
         checked: 0,
         sha: "",
@@ -405,11 +440,27 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
   const local = plain(data.value);
   const cloud = current?.data || empty();
   const result = plan(local, current, smart ? b.sha : "");
-  const upload = smart ? result.upload : mode === "推送";
+  const files = { ...b.files };
+  const formatOnly = !!(
+    smart &&
+    !result.upload &&
+    current &&
+    current.compact !== files.compact &&
+    (!files.compact || refreshFiles)
+  );
+  const upload = smart
+    ? result.upload || formatOnly || (!current && refreshFiles === true)
+    : mode === "推送";
   const download = smart
     ? result.download
     : mode === "拉取" || (!overwrite && result.download);
-  const target = overwrite ? (upload ? local : cloud) : result.next;
+  const target = formatOnly
+    ? current.data
+    : overwrite
+      ? upload
+        ? local
+        : cloud
+      : result.next;
   let sha = current?.sha || "";
   // Persist the validated union even if a subsequent push is refused or offline.
   if (smart && download) {
@@ -418,10 +469,10 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
     signal.throwIfAborted();
   }
   if (upload) {
-    sha = await api.write(target, current?.sha);
+    sha = await api.write(target, current?.sha, files.compact, formatOnly);
     signal.throwIfAborted();
     job.writing = false;
-    remote.value = { sha, data: target };
+    remote.value = { sha, data: target, compact: files.compact };
   }
   if (!smart && download) {
     report("保存本地进度");
@@ -433,7 +484,13 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
   b.sha = sha;
   b.last = b.checked = Date.now();
   b.dirty = fingerprint(data.value) !== fingerprint(upload ? target : cloud);
-  const action = smart ? result.action : mode;
+  const action = formatOnly
+    ? "文件排版更新"
+    : smart
+      ? upload && !result.upload
+        ? "创建进度文件"
+        : result.action
+      : mode;
   status.value =
     action === "已同步"
       ? "已同步，无需更新"
@@ -444,7 +501,46 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
     if (download) details.push("下载 " + summary(local, target));
     log(details.join(" · "));
   }
-  if (!reason) notify(status.value, !b.dirty);
+  let boardNote = "";
+  const boardKey = JSON.stringify([sha, files, prefs.value.shareDuplicates]);
+  if (
+    mode !== "拉取" &&
+    sha &&
+    files.enabled &&
+    (!isPublic || files.publicBoard) &&
+    (!reason || upload || b.boardKey !== boardKey)
+  ) {
+    try {
+      boardNote = await updateBoard(
+        api,
+        b,
+        upload ? target : cloud,
+        files,
+        refreshFiles,
+        job,
+      );
+      signal.throwIfAborted();
+      b.boardKey = boardKey;
+    } catch (e) {
+      signal.throwIfAborted();
+      boardNote =
+        "进度已同步，README 更新失败 · " +
+        (e instanceof TypeError ? "请检查网络" : e.message);
+      b.boardKey = "";
+    } finally {
+      job.writing = false;
+    }
+    if (boardNote) {
+      log(boardNote);
+      status.value += " · " + boardNote;
+    }
+  }
+  if (!reason)
+    notify(
+      status.value,
+      !b.dirty && (!boardNote || boardNote === "已更新 README"),
+    );
+  else if (boardNote && boardNote !== "已更新 README") notify(boardNote);
   else if (download) notify("已合并其他设备的学习进度", !b.dirty);
 }
 export async function run(mode = "智能", options = {}) {

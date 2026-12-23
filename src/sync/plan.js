@@ -1,6 +1,16 @@
 import { merge, empty, records } from "../core.js";
+export const fileDefaults = () => ({
+  compact: false,
+  enabled: true,
+  publicBoard: false,
+  overview: true,
+  chapters: true,
+  exams: true,
+  recent: false,
+});
 export function binding() {
   return {
+    files: fileDefaults(),
     uncertain: false,
     repo: "",
     branch: "",

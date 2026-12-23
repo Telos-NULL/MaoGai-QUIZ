@@ -545,12 +545,7 @@ function taskLabel(s) {
 const count = (s) => s.items.filter((x) => answered(s, x)).length;
 const right = (s) =>
   s.items.filter((x) => x.at && x.pick === byId[x.id].a).length;
-const marks = (s) =>
-  s.items.reduce(
-    (v, x) =>
-      v + (x.pick === byId[x.id].a ? s.points[types.indexOf(byId[x.id].k)] : 0),
-    0,
-  );
+import { examScore as marks } from "./core";
 const duration = (sec) =>
   Math.floor(sec / 60) + "分" + Math.floor(sec % 60) + "秒";
 const answer = (x) =>
@@ -1292,8 +1287,7 @@ const recent = computed(() =>
                 ]"
                 class="flex"
               >
-                <span>{{ label }}</span
-                ><b class="end">{{ n }} 题</b>
+                <span>{{ label }}</span><b class="end">{{ n }} 题</b>
               </div>
             </div>
           </div>

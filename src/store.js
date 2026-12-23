@@ -4,7 +4,7 @@ import { fingerprint, migrate } from "./sync/plan.js";
 import { ref, watch, computed } from "vue";
 import { protect, unprotect } from "./vault.js";
 import { openDB } from "idb";
-import { empty, records, validate, merge } from "./core";
+import { empty, records, validate, merge, serializeProgress } from "./core";
 const db = openDB("MaoGai-QUIZ-2023", 1, {
   upgrade(d) {
     d.createObjectStore("kv");
@@ -99,6 +99,7 @@ function snapshot() {
     } = providers[p];
     safe.providers[p] = {
       publicApproved: providers[p].publicApproved === true,
+      files: providers[p].files,
       uncertain,
       log,
       sha,
@@ -261,7 +262,7 @@ export async function undo() {
 export function download() {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(
-    new Blob([JSON.stringify(data.value)], { type: "application/json" }),
+    new Blob([serializeProgress(data.value)], { type: "application/json" }),
   );
   a.download = "maogai-" + Date.now() + ".json";
   a.click();

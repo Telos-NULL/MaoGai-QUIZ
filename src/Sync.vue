@@ -16,6 +16,7 @@ import {
 import { learningStats, uniqueQuestions, needsReview } from "./study";
 import { records, bank } from "./core";
 import { names, detect, repoUrl } from "./sync/platform";
+import { renderBoard } from "./sync/board";
 import { binding } from "./sync/plan";
 import {
   config as b,
@@ -40,6 +41,41 @@ import {
   changeMode,
   run,
 } from "./sync/engine";
+const previewBoard = ref(false);
+const sections = {
+  overview: "学习概览",
+  chapters: "章节进度",
+  exams: "考试统计",
+  recent: "最近 10 次作答",
+};
+const boardEnabled = computed(
+  () =>
+    b.value.files.enabled &&
+    (b.value.visibility === "私有" || b.value.files.publicBoard),
+);
+async function toggleBoard() {
+  const c = b.value;
+  if (boardEnabled.value) {
+    c.files.enabled = false;
+    c.files.publicBoard = false;
+    return;
+  }
+  if (!c.visibility) return notify("请先检查远端以确认仓库可见性");
+  if (c.visibility === "公共") {
+    if (
+      !(await ask(
+        "任何人都能在公共仓库首页查看所选学习统计，关闭后已发布内容和 Git 历史仍保留。",
+        "允许公开看板",
+        true,
+      )) ||
+      b.value !== c
+    )
+      return;
+    c.files.publicBoard = true;
+  }
+  c.files.enabled = true;
+  c.boardKey = "";
+}
 const example = computed(
   () => "https://" + platform.value + ".com/用户名/MaoGai-Data",
 );
@@ -507,6 +543,51 @@ async function upload(e) {
         <RefreshCw />智能同步
       </button>
 
+      <details v-if="unlocked" class="file-options" :key="platform">
+        <summary>远端文件设置</summary>
+        <p>
+          progress.json
+          为明文。旧版单行文件会在下次智能同步时自动调整排版，保留原有题号和历史。
+        </p>
+        <label
+          ><input
+            type="checkbox"
+            v-model="b.files.compact"
+          />使用紧凑单行格式（默认两空格缩进）</label
+        >
+        <label
+          ><input
+            type="checkbox"
+            :checked="boardEnabled"
+            @change="
+              $event.target.checked = boardEnabled;
+              toggleBoard();
+            "
+          />自动生成 README 学习看板</label
+        >
+        <small v-if="!b.visibility">请先检查远端，确认仓库可见性。</small>
+        <small v-else-if="b.visibility === '公共'"
+          >公共仓库的学习记录和已发布的看板对所有人可见。</small
+        >
+        <template v-if="boardEnabled">
+          <label v-for="(title, key) in sections" :key="key"
+            ><input type="checkbox" v-model="b.files[key]" />{{ title }}</label
+          >
+          <button @click="previewBoard = !previewBoard">
+            {{ previewBoard ? "收起预览" : "预览 README" }}
+          </button>
+          <div v-if="previewBoard">
+            <small>本地进度预览，发布时以同步后的记录为准。</small>
+            <pre>{{ renderBoard(data, b.files, prefs.shareDuplicates) }}</pre>
+          </div>
+        </template>
+        <p>
+          看板仅更新专属标记区域。已有自定义内容时，点击下方按钮确认追加。关闭看板不会删除已发布的内容。
+        </p>
+        <button @click="run('智能', { refreshFiles: true })">
+          立即更新远端文件
+        </button>
+      </details>
       <template v-if="b.auto">
         <label
           >同步间隔

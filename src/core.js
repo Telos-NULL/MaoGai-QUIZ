@@ -191,3 +191,13 @@ export function stats(rows) {
   }
   return out;
 }
+
+export function serializeProgress(data, compact = false) {
+  return JSON.stringify(data, null, compact ? 0 : 2) + "\n";
+}
+export const examScore = (s) =>
+  s.items.reduce(
+    (v, x) =>
+      v + (x.pick === byId[x.id].a ? s.points[types.indexOf(byId[x.id].k)] : 0),
+    0,
+  );

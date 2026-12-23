@@ -1,4 +1,4 @@
-import { validate } from "../core.js";
+import { validate, serializeProgress } from "../core.js";
 export const names = { gitee: "Gitee", github: "GitHub" };
 export function detect(input) {
   return input
@@ -46,12 +46,18 @@ export function client(platform, input, token, branch = "", task = {}) {
     (gitee ? "https://gitee.com/api/v5" : "https://api.github.com") +
     "/repos/" +
     repo;
-  const path = "/contents/progress.json";
-  async function request(suffix = "", method = "GET", body, raw = false) {
+
+  async function request(
+    suffix = "",
+    method = "GET",
+    body,
+    raw = false,
+    file = "progress.json",
+  ) {
     task.signal?.throwIfAborted();
     const writing = method !== "GET";
     const step = writing
-      ? "上传 progress.json"
+      ? "上传 " + file
       : !suffix
         ? "验证仓库"
         : suffix.startsWith("/branches")
@@ -60,7 +66,7 @@ export function client(platform, input, token, branch = "", task = {}) {
             ? "读取提交历史"
             : suffix.startsWith("/contents?")
               ? "核对仓库根目录"
-              : "读取 progress.json";
+              : "读取 " + file;
     const timeout = AbortSignal.timeout(
       writing
         ? 30000
@@ -102,7 +108,7 @@ export function client(platform, input, token, branch = "", task = {}) {
         ),
         { status: res.status },
       );
-    const response = await res.json();
+    const response = raw ? await res.text() : await res.json();
     task.signal?.throwIfAborted();
     return response;
   }
@@ -172,65 +178,107 @@ export function client(platform, input, token, branch = "", task = {}) {
       throw Error("所选分支不存在或已删除，请重新测试连接并选择分支");
     return { ...result, branch };
   }
-  async function read(ref = branch) {
+  async function readFile(file, ref) {
     let f;
     try {
-      f = await request(path + "?ref=" + encodeURIComponent(ref));
+      f = await request(
+        "/contents/" + file + "?ref=" + encodeURIComponent(ref),
+        "GET",
+        undefined,
+        false,
+        file,
+      );
     } catch (e) {
       if (e.status === 404 && ref === branch) return null;
       throw e;
     }
     if (Array.isArray(f)) {
       if (f.length || !gitee)
-        throw Error("progress.json 返回目录列表，请检查同名目录");
+        throw Error(file + " 返回目录列表，请检查同名目录");
       if (ref !== branch) throw Error("所选历史版本中没有进度文件");
       // Gitee can return 200 [] for a missing file. Never infer absence from an ambiguous listing.
       const root = await request("/contents?ref=" + encodeURIComponent(ref));
       if (!Array.isArray(root) || !root.length || root.some((x) => !x?.name))
         throw Error("无法确认远端文件状态，已停止写入");
-      const entry = root.find((x) => x.name === "progress.json");
+      const entry = root.find((x) => x.name === file);
       if (entry)
         throw Error(
           entry.type === "dir"
-            ? "progress.json 是目录，请检查仓库"
-            : "远端已有 progress.json 但未返回内容，已停止写入",
+            ? file + " 是目录，请检查仓库"
+            : "远端已有 " + file + " 但未返回内容，已停止写入",
         );
       return null;
     }
     if (!f?.sha || typeof f.sha !== "string") throw Error("远端文件缺少版本号");
     if (!/^[a-z0-9_-]+$/i.test(f.sha)) throw Error("远端文件版本无效");
+
+    if (f.type && f.type !== "file") throw Error("文件类型异常，已停止写入");
     let content = f.content;
-    if (!content && gitee)
-      content = (await request("/git/blobs/" + encodeURIComponent(f.sha)))
-        .content;
-    const data = content
-      ? JSON.parse(
-          new TextDecoder().decode(
-            Uint8Array.from(atob(content), (c) => c.charCodeAt(0)),
-          ),
-        )
-      : await request(
+    if (!content && f.size !== 0 && gitee)
+      content = (
+        await request(
           "/git/blobs/" + encodeURIComponent(f.sha),
           "GET",
           undefined,
-          true,
-        );
-    return { sha: f.sha, data: validate(data) };
+          false,
+          file,
+        )
+      ).content;
+    let text;
+    if (content || f.size === 0) {
+      const bytes = Uint8Array.from(atob(content || ""), (c) =>
+        c.charCodeAt(0),
+      );
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        bytes,
+      );
+    } else if (!gitee)
+      text = await request(
+        "/git/blobs/" + encodeURIComponent(f.sha),
+        "GET",
+        undefined,
+        true,
+        file,
+      );
+    else throw Error("远端文件内容缺失");
+    return { sha: f.sha, text };
   }
-  async function write(data, sha) {
-    const bytes = new TextEncoder().encode(JSON.stringify(validate(data)));
+  async function read(ref = branch) {
+    const f = await readFile("progress.json", ref);
+    if (!f) return null;
+    const text = f.text.trim();
+    return {
+      sha: f.sha,
+      data: validate(JSON.parse(text)),
+      compact: !text.includes("\n"),
+    };
+  }
+  async function writeFile(file, text, sha, message) {
+    const bytes = new TextEncoder().encode(text);
     let str = "";
     for (let i = 0; i < bytes.length; i += 8192)
       str += String.fromCharCode(...bytes.subarray(i, i + 8192));
-    const result = await request(path, gitee && !sha ? "POST" : "PUT", {
-      branch,
-      content: btoa(str),
-      sha,
-      message: "更新毛概学习进度",
-    });
+    const result = await request(
+      "/contents/" + file,
+      gitee && !sha ? "POST" : "PUT",
+      { branch, content: btoa(str), sha, message },
+      false,
+      file,
+    );
     if (!result.content?.sha) throw Error("未收到文件版本号，请重新检查远端");
     return result.content.sha;
   }
+  function write(data, sha, compact = false, formatOnly = false) {
+    return writeFile(
+      "progress.json",
+      serializeProgress(validate(data), compact),
+      sha,
+      formatOnly ? "调整毛概学习进度文件排版" : "更新毛概学习进度",
+    );
+  }
+  const readBoard = () => readFile("README.md", branch);
+  const writeBoard = (text, sha) =>
+    writeFile("README.md", text, sha, "更新毛概学习看板");
   async function history() {
     const entries = await request(
       "/commits?path=progress.json&per_page=30&sha=" +
@@ -241,5 +289,5 @@ export function client(platform, input, token, branch = "", task = {}) {
       date: v.commit?.author?.date || v.commit?.committer?.date,
     }));
   }
-  return { check, read, write, history };
+  return { check, read, write, history, readBoard, writeBoard };
 }

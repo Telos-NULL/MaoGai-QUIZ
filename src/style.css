@@ -1494,3 +1494,14 @@ header .end button {
     color: var(--green);
   }
 }
+
+.file-options pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 50vh;
+  overflow: auto;
+  background: var(--tint);
+  padding: 12px;
+  border-radius: 12px;
+  font-size: 13px;
+}
