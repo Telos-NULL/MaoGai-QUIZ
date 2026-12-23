@@ -478,3 +478,22 @@ test("旧版批量跳过只作提示，考试空答被其他任务补齐后仍�
   assert.equal(s.items.filter((x) => answered(s, x)).length, 0);
   assert.equal(JSON.stringify(s), copy);
 });
+
+test("整章任务关联同轮较早的跨设备作答，主动重练和计时任务独立", () => {
+  const d = practice(2),
+    s = practice(2).sessions[0];
+  s.start = 1000;
+  s.items.forEach((x) => {
+    delete x.at;
+    x.pick = "";
+  });
+  const p = coverage(d, records(d));
+  assert.equal(filled(s, p), true);
+  for (const flags of [
+    { repeat: true },
+    { timed: true },
+    { exam: true },
+    { roundId: "another" },
+  ])
+    assert.equal(filled({ ...s, ...flags }, p), false);
+});

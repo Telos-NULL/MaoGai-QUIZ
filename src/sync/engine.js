@@ -7,6 +7,7 @@ import {
   plain,
   data,
   replace,
+  clearSuccess,
   notify,
   date,
 } from "../store.js";
@@ -443,11 +444,12 @@ async function operation(mode, { reason, form, overwrite, refId }, job) {
     if (download) details.push("下载 " + summary(local, target));
     log(details.join(" · "));
   }
-  if (!reason) notify(status.value);
-  else if (download) notify("已合并其他设备的学习进度");
+  if (!reason) notify(status.value, !b.dirty);
+  else if (download) notify("已合并其他设备的学习进度", !b.dirty);
 }
 export async function run(mode = "智能", options = {}) {
   if (busy.value) return;
+  clearSuccess();
   const controller = new AbortController();
   const job = {
     controller,

@@ -132,6 +132,11 @@ export function covered(s, x, p) {
   return !!(
     s.done ||
     s.track ||
+    (s.name === "章节练习" &&
+      !s.repeat &&
+      !s.exam &&
+      !s.timed &&
+      (!s.roundId || s.roundId === p.roundId)) ||
     ["顺序练习", "漏刷补齐", "补刷未答", "未刷练习"].includes(s.name) ||
     t.last > s.start
   );

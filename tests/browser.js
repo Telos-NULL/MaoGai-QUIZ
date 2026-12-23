@@ -364,6 +364,12 @@ try {
   // A remote update must not detach the session being edited.
   await p.locator('header button[aria-label="智能同步"]').click();
   await expect(p.locator('header button[aria-label="智能同步"]')).toBeEnabled();
+  await expect(p.locator(".sync-shortcut .synced")).toHaveCount(1);
+  await expect(p.locator(".sync-shortcut .synced path")).toHaveCount(1);
+  await expect(p.locator(".toast")).toBeVisible();
+  await p.clock.fastForward(2600);
+  await expect(p.locator(".sync-shortcut .synced")).toHaveCount(0);
+  await expect(p.locator(".toast")).toHaveCount(0);
   const incoming = JSON.parse(Buffer.from(giteeFile.content, "base64"));
   incoming.stars["0-1"] = { time: Date.now(), on: true };
   giteeFile = {
@@ -661,6 +667,25 @@ try {
   const press = (name) =>
     study.getByRole("button", { name, exact: true }).first().click();
   await press("跳过");
+  await expect(study.locator(".more-study")).not.toHaveAttribute("open", "");
+  await press("同步配置");
+  await expect(study.getByText("云端进度同步", { exact: true })).toBeVisible();
+  await press("首页");
+  for (const width of [
+    320, 360, 390, 430, 768, 960, 961, 1024, 1366, 1440, 1920, 2560,
+  ]) {
+    await study.setViewportSize({ width, height: 844 });
+    await expect(study.locator(".more-study button:visible")).toHaveCount(
+      width >= 961 ? 10 : 0,
+    );
+    await expect(study.locator(".tile")).toHaveCount(10);
+    expect(
+      await study.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
+  await study.setViewportSize({ width: 390, height: 844 });
   await press("开始顺序练习");
   await study.getByRole("button", { name: /题卡/ }).click();
   await study.locator(".tiles button").nth(21).click();

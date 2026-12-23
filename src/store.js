@@ -32,10 +32,25 @@ export const prefs = ref({
   ...migrate(),
 });
 let timer;
-export function notify(text) {
+export const syncSuccess = ref(false);
+export function clearSuccess() {
+  if (syncSuccess.value) {
+    clearTimeout(timer);
+    message.value = "";
+    syncSuccess.value = false;
+  }
+}
+export function notify(text, success = false) {
+  syncSuccess.value = success === true;
   message.value = text;
   clearTimeout(timer);
-  timer = setTimeout(() => (message.value = ""), 4500);
+  timer = setTimeout(
+    () => {
+      message.value = "";
+      syncSuccess.value = false;
+    },
+    syncSuccess.value ? 2500 : 4500,
+  );
 }
 const failure = () =>
   (error.value = "本地保存失败，请导出备份并检查浏览器存储权限与空间");

@@ -15,7 +15,8 @@ import {
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import {
   LockKeyhole,
-  CheckCheck,
+  Settings,
+  CircleAlert,
   ListRestart,
   Timer,
   House,
@@ -78,6 +79,8 @@ import {
   pinned,
   load,
   message,
+  syncSuccess,
+  clearSuccess,
   error,
   ready,
   notify,
@@ -116,17 +119,22 @@ import {
   run,
   trigger,
 } from "./sync/engine";
-const success = ref(false);
-let successTimer;
 watch(
-  () => binding.value.last,
-  (t, old) => {
-    if (!t || (!old && Date.now() - t > 1500)) return;
-    success.value = true;
-    clearTimeout(successTimer);
-    successTimer = setTimeout(() => (success.value = false), 1600);
-  },
+  () => [binding.value.repo, binding.value.branch, prefs.value.activeProvider],
+  clearSuccess,
 );
+const problem = computed(
+  () =>
+    bound.value &&
+    ["需要处理", "等待重试", "写入待确认", "离线模式"].includes(
+      syncState.value,
+    ),
+);
+const wideScreen = matchMedia("(min-width: 961px)");
+const expanded = ref(wideScreen.matches);
+function resizeModes() {
+  expanded.value = wideScreen.matches;
+}
 function syncNow() {
   if (syncing.value) return cancelSync();
   if (!unlocked.value) {
@@ -508,6 +516,32 @@ const remaining = computed(() =>
   Math.max(0, Math.ceil((active.value?.until - now.value) / 1000)),
 );
 const chapter = (i) => (i ? "第" + "一二三四五六七八"[i - 1] + "章" : "导论");
+function taskName(s) {
+  const c = byId[s.items[0].id].c;
+  return s.name === "章节练习" && s.items.every((x) => byId[x.id].c === c)
+    ? chapter(c) + " · " + s.name
+    : s.name;
+}
+function taskProgress(s) {
+  const c = byId[s.items[0].id].c;
+  const part = progress.value.parts[c];
+  if (
+    s.name === "章节练习" &&
+    !s.repeat &&
+    (!s.roundId || s.roundId === progress.value.roundId) &&
+    s.items.every((x) => byId[x.id].c === c) &&
+    (s.wholeChapter || s.items.length === part.size)
+  )
+    return part;
+  return {
+    count: s.items.filter((x) => !blank(s, x)).length,
+    size: s.items.length,
+  };
+}
+function taskLabel(s) {
+  const { count, size } = taskProgress(s);
+  return "已完成 " + count + " / " + size + " · 剩余 " + (size - count) + " 题";
+}
 const count = (s) => s.items.filter((x) => answered(s, x)).length;
 const right = (s) =>
   s.items.filter((x) => x.at && x.pick === byId[x.id].a).length;
@@ -681,7 +715,15 @@ function create(qs, name, isExam = false, source = null, track = false) {
     exam: isExam,
     track: track ? roundNo.value : 0,
     roundId: roundKey(data.value),
+    wholeChapter:
+      name === "章节练习" &&
+      sel.value.length === 1 &&
+      filter.value === "全部" &&
+      !limit.value &&
+      kind.value === "全部",
     repeat:
+      (name === "章节练习" &&
+        (filter.value !== "全部" || !!limit.value || kind.value !== "全部")) ||
       !!source ||
       name === "重新练习本章" ||
       name === "单题练习" ||
@@ -969,7 +1011,20 @@ function toggleCard() {
   }
 }
 let stopNavigation;
+import { useUpdates } from "./updates";
+const { version, checking, checkUpdate, waiting, later, upgrade } = useUpdates(
+  computed(
+    () =>
+      ready.value &&
+      !error.value &&
+      !syncing.value &&
+      !guide.value &&
+      !layer.value &&
+      ["我的", "首页", "历史", "题库", "错题", "结果"].includes(page.value),
+  ),
+);
 onMounted(async () => {
+  wideScreen.addEventListener("change", resizeModes);
   await load();
   stopNavigation = startNavigation(
     snapshot,
@@ -986,7 +1041,7 @@ onMounted(async () => {
   window.addEventListener("keydown", key);
 });
 onUnmounted(() => {
-  clearTimeout(successTimer);
+  wideScreen.removeEventListener("change", resizeModes);
   stopNavigation?.();
   clearInterval(interval);
   window.removeEventListener("keydown", key);
@@ -1045,13 +1100,16 @@ const recent = computed(() =>
               aria-hidden="true"
             /></button
           ><button
+            class="cloud-config"
+            title="同步配置"
+            aria-label="同步配置"
+            @click="go('同步')"
+          >
+            <Settings /><span class="wide">同步配置</span></button
+          ><button
             class="sync-shortcut"
             :class="{
-              problem:
-                bound &&
-                ['需要处理', '等待重试', '写入待确认', '离线模式'].includes(
-                  syncState,
-                ),
+              problem,
               unsent: bound && binding.dirty && !syncing,
             }"
             @click="syncNow"
@@ -1060,10 +1118,11 @@ const recent = computed(() =>
           >
             <RefreshCw v-if="syncing" class="spinning" /><LockKeyhole
               v-else-if="bound && !unlocked"
-            /><CheckCheck
-              v-else-if="success && bound"
-              class="synced"
-            /><RefreshCw v-else />
+            /><Cloud v-else-if="!bound" /><CircleAlert
+              v-else-if="problem"
+            /><Check v-else-if="syncSuccess" class="synced" /><RefreshCw
+              v-else
+            />
             <span class="wide">{{
               syncing ? "停止同步" : bound ? "智能同步" : "同步"
             }}</span>
@@ -1077,120 +1136,182 @@ const recent = computed(() =>
       :style="{ '--size': prefs.font + 'px' }"
     >
       <template v-if="page === '首页'">
-        <div class="hero">
-          <div class="eyebrow">毛概 · 2023 版　/　9 个章节</div>
-          <div class="round-info">
-            第 {{ roundNo }} 轮 · {{ data.round?.order ? "乱序" : "顺序" }}学习
+        <div class="home-top">
+          <div class="hero">
+            <div class="eyebrow">毛概 · 2023 版　/　9 个章节</div>
+            <div class="round-info">
+              第 {{ roundNo }} 轮 ·
+              {{ data.round?.order ? "乱序" : "顺序" }}学习
+            </div>
+            <template v-if="progress.target">
+              <h1>
+                {{
+                  !progress.fresh.length
+                    ? "补齐漏刷"
+                    : chapter(progress.target.c)
+                }}
+                <span>· 原题 {{ progress.target.n }}</span>
+              </h1>
+              <div v-if="progress.target.c" class="subject">
+                {{ chapters[progress.target.c] }}
+              </div>
+              <div class="coverage">
+                本章 {{ progress.parts[progress.target.c].count }} /
+                {{ progress.parts[progress.target.c].size }}　全库
+                {{ progress.total }} / 960
+              </div>
+              <div class="coverage-track">
+                <div
+                  :style="{ width: (progress.total / bank.length) * 100 + '%' }"
+                ></div>
+              </div>
+              <button class="orange" @click="continueStudy">
+                {{
+                  !progress.fresh.length
+                    ? "补齐漏刷"
+                    : progress.total || progress.miss.size
+                      ? "继续刷题"
+                      : "开始顺序练习"
+                }}<ArrowRight />
+              </button>
+            </template>
+            <template v-else>
+              <h1>第 {{ roundNo }} 轮已完成</h1>
+              <div>
+                960 / 960　正确率
+                {{
+                  pct(
+                    progress.current.filter((x) => x.ok).length,
+                    progress.current.length,
+                  )
+                }}
+              </div>
+              <div>
+                累计学习
+                {{
+                  duration(sessions.reduce((n, s) => n + (s.seconds || 0), 0))
+                }}
+              </div>
+              <div class="flex">
+                <button class="orange" @click="newRound(false)">
+                  下一轮 · 顺序</button
+                ><button class="orange" @click="newRound(true)">
+                  下一轮 · 乱序
+                </button>
+              </div>
+            </template>
+            <svg class="art" viewBox="0 0 340 220" aria-hidden="true">
+              <circle cx="181" cy="114" r="92" fill="#ffffff0c" />
+              <circle
+                cx="181"
+                cy="114"
+                r="108"
+                fill="none"
+                stroke="#ffffff20"
+                stroke-dasharray="4 6"
+              />
+              <g transform="rotate(-10 160 110)">
+                <path
+                  d="M50 76l140-34 97 55v63l-144 36-93-55z"
+                  fill="#0a2929"
+                />
+                <path
+                  d="M55 117l139-34 88 51v18l-139 34-88-52z"
+                  fill="#ff9467"
+                />
+                <path d="M143 166l139-34v15l-139 34z" fill="#ffecca" />
+                <path
+                  d="M49 82l135-32 98 53v22l-139 35-94-54z"
+                  fill="#69b6a0"
+                />
+                <path d="M143 138l139-35v18l-139 35z" fill="#f9e7c3" />
+                <path d="M49 82l133-36 100 57-139 35z" fill="#bcdfc6" />
+                <path
+                  d="M52 72q44-27 112 2 38-37 107 6l-110 39Q112 94 52 72"
+                  fill="#fff4d9"
+                />
+                <path d="M164 74l-3 45 110-39q-63-49-107-6" fill="#ffdfb4" />
+                <path
+                  d="M85 68l53 19m-43-10 43 16m44-15 36-8m-36 16 49-12"
+                  stroke="#997f5d"
+                  stroke-width="2"
+                  opacity=".5"
+                />
+                <path d="M218 99v39l-10-4-9 10v-38z" fill="#ff7448" />
+              </g>
+              <path
+                d="M66 30v28m-14-14h28M287 36v17m-8-9h16"
+                stroke="#ffe1a1"
+                stroke-width="4"
+                stroke-linecap="round"
+              />
+            </svg>
           </div>
-          <template v-if="progress.target">
-            <h1>
-              {{
-                !progress.fresh.length ? "补齐漏刷" : chapter(progress.target.c)
-              }}
-              <span>· 原题 {{ progress.target.n }}</span>
-            </h1>
-            <div v-if="progress.target.c" class="subject">
-              {{ chapters[progress.target.c] }}
-            </div>
-            <div class="coverage">
-              本章 {{ progress.parts[progress.target.c].count }} /
-              {{ progress.parts[progress.target.c].size }}　全库
-              {{ progress.total }} / 960
-            </div>
-            <div class="coverage-track">
-              <div
-                :style="{ width: (progress.total / bank.length) * 100 + '%' }"
-              ></div>
-            </div>
-            <button class="orange" @click="continueStudy">
-              {{
-                !progress.fresh.length
-                  ? "补齐漏刷"
-                  : progress.total || progress.miss.size
-                    ? "继续刷题"
-                    : "开始顺序练习"
-              }}<ArrowRight />
-            </button>
-          </template>
-          <template v-else>
-            <h1>第 {{ roundNo }} 轮已完成</h1>
-            <div>
-              960 / 960　正确率
-              {{
-                pct(
-                  progress.current.filter((x) => x.ok).length,
-                  progress.current.length,
-                )
-              }}
-            </div>
-            <div>
-              累计学习
-              {{ duration(sessions.reduce((n, s) => n + (s.seconds || 0), 0)) }}
-            </div>
-            <div class="flex">
-              <button class="orange" @click="newRound(false)">
-                下一轮 · 顺序</button
-              ><button class="orange" @click="newRound(true)">
-                下一轮 · 乱序
+          <div class="home-side">
+            <div class="today-row flex">
+              <span
+                >今日已答 <b>{{ today }} / {{ prefs.goal }}</b></span
+              ><button class="end" @click="setup('智能复习')">
+                到期复习 · {{ dueList.length }} <ChevronRight />
               </button>
             </div>
-          </template>
-          <svg class="art" viewBox="0 0 340 220" aria-hidden="true">
-            <circle cx="181" cy="114" r="92" fill="#ffffff0c" />
-            <circle
-              cx="181"
-              cy="114"
-              r="108"
-              fill="none"
-              stroke="#ffffff20"
-              stroke-dasharray="4 6"
-            />
-            <g transform="rotate(-10 160 110)">
-              <path d="M50 76l140-34 97 55v63l-144 36-93-55z" fill="#0a2929" />
-              <path d="M55 117l139-34 88 51v18l-139 34-88-52z" fill="#ff9467" />
-              <path d="M143 166l139-34v15l-139 34z" fill="#ffecca" />
-              <path d="M49 82l135-32 98 53v22l-139 35-94-54z" fill="#69b6a0" />
-              <path d="M143 138l139-35v18l-139 35z" fill="#f9e7c3" />
-              <path d="M49 82l133-36 100 57-139 35z" fill="#bcdfc6" />
-              <path
-                d="M52 72q44-27 112 2 38-37 107 6l-110 39Q112 94 52 72"
-                fill="#fff4d9"
+            <div class="daily-meter">
+              <progress
+                :value="Math.min(today, prefs.goal)"
+                :max="prefs.goal || 1"
+                aria-label="今日目标完成度"
               />
-              <path d="M164 74l-3 45 110-39q-63-49-107-6" fill="#ffdfb4" />
-              <path
-                d="M85 68l53 19m-43-10 43 16m44-15 36-8m-36 16 49-12"
-                stroke="#997f5d"
-                stroke-width="2"
-                opacity=".5"
-              />
-              <path d="M218 99v39l-10-4-9 10v-38z" fill="#ff7448" />
-            </g>
-            <path
-              d="M66 30v28m-14-14h28M287 36v17m-8-9h16"
-              stroke="#ffe1a1"
-              stroke-width="4"
-              stroke-linecap="round"
-            />
-          </svg>
-        </div>
-        <div class="metrics panel">
-          <div
-            v-for="[label, v] in [
-              ['学习进度', progress.total + ' / 960'],
-              ['累计正确率', pct(rows.filter((r) => r.ok).length, rows.length)],
-              ['待纠错', wrongList.length + ' 题'],
-              ['本轮漏刷', progress.miss.size + ' 题'],
-            ]"
-          >
-            <small>{{ label }}</small><b>{{ v }}</b>
+            </div>
+            <template v-if="recentTasks.length">
+              <h2>最近练习</h2>
+              <div class="panel">
+                <button
+                  class="line resume"
+                  v-for="s in recentTasks"
+                  @click="open(s)"
+                >
+                  <span
+                    >{{ taskName(s)
+                    }}<small v-if="!s.exam && !s.timed">{{
+                      taskLabel(s)
+                    }}</small></span
+                  ><small v-if="s.exam || s.timed">{{
+                    duration(Math.max(0, (s.until - now) / 1000))
+                  }}</small
+                  >继续<ChevronRight />
+                </button>
+              </div>
+            </template>
+            <div v-else class="study-summary">
+              <h2>本轮进度</h2>
+              <div
+                v-for="[label, n] in [
+                  ['已刷', progress.total],
+                  ['未刷', progress.fresh.length],
+                  ['漏刷', progress.miss.size],
+                ]"
+                class="flex"
+              >
+                <span>{{ label }}</span
+                ><b class="end">{{ n }} 题</b>
+              </div>
+            </div>
           </div>
-        </div>
-        <div class="today-row flex">
-          <span
-            >今日已答 <b>{{ today }} / {{ prefs.goal }}</b></span
-          ><button class="end" @click="setup('智能复习')">
-            到期复习 · {{ dueList.length }} <ChevronRight />
-          </button>
+          <div class="metrics panel">
+            <div
+              v-for="[label, v] in [
+                ['学习进度', progress.total + ' / 960'],
+                [
+                  '累计正确率',
+                  pct(rows.filter((r) => r.ok).length, rows.length),
+                ],
+                ['待纠错', wrongList.length + ' 题'],
+                ['本轮漏刷', progress.miss.size + ' 题'],
+              ]"
+            >
+              <small>{{ label }}</small><b>{{ v }}</b>
+            </div>
+          </div>
         </div>
         <h2>练习方式</h2>
         <div class="grid">
@@ -1206,29 +1327,12 @@ const recent = computed(() =>
             <ChevronRight class="end" />
           </button>
         </div>
-        <details class="more-study panel">
+        <details class="more-study panel" :open="expanded">
           <summary>更多练习与挑战</summary>
           <div class="flex">
             <button v-for="m in extraModes" @click="setup(m)">{{ m }}</button>
           </div>
         </details>
-        <template v-if="recentTasks.length">
-          <h2>最近练习</h2>
-          <div class="panel">
-            <button
-              class="line resume"
-              v-for="s in recentTasks"
-              @click="open(s)"
-            >
-              <span>{{ s.name }}</span><small>{{
-                s.exam || s.timed
-                  ? duration(Math.max(0, (s.until - now) / 1000))
-                  : count(s) + " / " + s.items.length
-              }}</small
-              >继续<ChevronRight />
-            </button>
-          </div>
-        </template>
         <h2>章节进度</h2>
         <small
           >本轮未刷 {{ progress.fresh.length }} 题 · 漏刷
@@ -1332,8 +1436,8 @@ const recent = computed(() =>
               分钟</label
             >
             <button v-for="s in matchingTasks" class="line" @click="open(s)">
-              继续已有任务 · {{ date(s.start) }} · {{ count(s) }} /
-              {{ s.items.length }}
+              继续已有任务 · {{ taskName(s) }} · {{ date(s.start) }} ·
+              {{ taskLabel(s) }}
             </button>
           </template>
           <template v-if="page !== '组卷'"
@@ -1807,7 +1911,13 @@ const recent = computed(() =>
                 : pct(right(s), count(s))
           }}</b><ChevronRight /></button
       ></template>
-      <template v-if="page === '我的'">
+      <template v-if="page === '我的'"
+        ><div class="panel flex">
+          <span>当前版本 {{ version }}</span
+          ><button class="end" :disabled="checking" @click="checkUpdate(true)">
+            {{ checking ? "检查中…" : "检查更新" }}
+          </button>
+        </div>
         <div class="panel">
           <h2>学习统计</h2>
           <p>
@@ -1866,9 +1976,7 @@ const recent = computed(() =>
             <p>
               本轮已刷 {{ progress.total }} · 未刷 {{ progress.fresh.length }} ·
               漏刷 {{ progress.miss.size }}，合计
-              {{
-                progress.total + progress.fresh.length + progress.miss.size
-              }}
+              {{ progress.total + progress.fresh.length + progress.miss.size }}
               / {{ bank.length }}
             </p>
             <p>
@@ -2088,5 +2196,17 @@ const recent = computed(() =>
       {{ hint }}
     </div>
   </div>
-  <div v-if="message" role="alert" class="toast">{{ message }}</div>
+  <section class="upgrade panel" v-if="waiting" aria-label="版本更新">
+    <strong>发现新版本</strong>
+    <p>已准备好更新，刷新后生效。</p>
+    <div class="flex">
+      <button @click="later">稍后更新</button
+      ><button class="primary" @click="upgrade">立即更新</button>
+    </div>
+  </section>
+  <Transition name="feedback"
+    ><div v-if="message" role="alert" class="toast">
+      <Check v-if="syncSuccess" />{{ message }}
+    </div></Transition
+  >
 </template>
