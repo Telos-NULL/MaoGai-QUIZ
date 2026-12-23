@@ -130,7 +130,7 @@ async function manifest(parts, version, backup) {
   const body = { schema, version, parts, ...(backup ? { backup } : {}) };
   return { ...body, checksum: await digest(JSON.stringify(body)) };
 }
-async function unpack(index, load) {
+async function unpack(index, load, parallel = () => 4) {
   const { checksum, ...body } = index;
   check(
     index.schema === schema &&
@@ -156,9 +156,9 @@ async function unpack(index, load) {
   async function next(expected) {
     const ref = index.parts[offset];
     check(ref?.kind === expected);
-    if (offset % 4 === 0) {
+    if (!batch.length) {
       const results = await Promise.allSettled(
-        index.parts.slice(offset, offset + 4).map(async (part) => {
+        index.parts.slice(offset, offset + parallel()).map(async (part) => {
           const text = await load(part);
           check(typeof text === "string" && (await digest(text)) === part.hash);
           return JSON.parse(text);
@@ -168,7 +168,8 @@ async function unpack(index, load) {
       if (error) throw error.reason;
       batch = results.map((r) => r.value);
     }
-    return batch[offset++ % 4];
+    offset++;
+    return batch.shift();
   }
   async function list(value, kind) {
     if (Array.isArray(value)) return value;
@@ -214,26 +215,35 @@ export function incremental(api, cache, job, stats, verify = false) {
     if (index.schema !== schema) return { ...base, data: validate(index) };
     stats.parts = index.parts?.length;
     stats.version = index.version;
-    let loaded = 0;
-    const data = await unpack(index, async (part) => {
-      signal?.throwIfAborted();
-      job.report?.("核对分片 " + ++loaded + " / " + stats.parts);
-      const key = path(part);
-      const hit = !verify && !ref && (await cache?.get(key));
-      if (hit && (await digest(hit)) === part.hash) {
-        stats.hits++;
-        return hit;
-      }
-      const f = await api.readPart(key, ref);
-      if (!f || (await digest(f.text)) !== part.hash) {
-        // A failed verification must not be masked by an earlier good local copy.
-        await cache?.put(key, null);
-        check(false);
-      }
-      stats.reads++;
-      await cache?.put(key, f.text);
-      return f.text;
-    });
+    job.progress = { done: 0, total: stats.parts };
+    const data = await unpack(
+      index,
+      async (part) => {
+        signal?.throwIfAborted();
+
+        const key = path(part);
+        const hit = !verify && !ref && (await cache?.get(key));
+        if (hit && (await digest(hit)) === part.hash) {
+          stats.hits++;
+          job.progress.done++;
+          return hit;
+        }
+        const f = await api.readPart(key, ref);
+        if (!f || (await digest(f.text)) !== part.hash) {
+          // A failed verification must not be masked by an earlier good local copy.
+          await cache?.put(key, null);
+          throw Object.assign(Error("分片校验失败，已停止同步"), {
+            requestStep: "核对 " + key,
+          });
+        }
+        stats.reads++;
+        await cache?.put(key, f.text);
+        job.progress.done++;
+        return f.text;
+      },
+      api.parallel,
+    );
+    job.progress = null;
     if (!ref && cache && verify)
       await cache
         .prune(
@@ -292,6 +302,7 @@ export function incremental(api, cache, job, stats, verify = false) {
       const restored = await unpack(
         old,
         async (ref) => (await api.readPart(path(ref)))?.text,
+        api.parallel,
       );
       check(stable(restored) === stable(current.data));
     }

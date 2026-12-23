@@ -14,6 +14,7 @@ export const fileDefaults = () => ({
 export function binding() {
   return {
     files: fileDefaults(),
+    transport: "auto",
     uncertain: false,
     repo: "",
     branch: "",

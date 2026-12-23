@@ -13,6 +13,8 @@ try {
     const files = new Map(),
       paths = [],
       errors = [];
+    let drop = provider === "gitee",
+      recovered = false;
     let version = 0,
       conflict = false,
       conflicts = 0;
@@ -71,6 +73,17 @@ try {
           );
         if (!path)
           return send({ id: 333, private: true, default_branch: "main" });
+        if (
+          provider === "gitee" &&
+          path.startsWith("maogai/data/") &&
+          r.method() === "GET"
+        ) {
+          if (drop) {
+            drop = false;
+            return route.abort("failed");
+          }
+          recovered = true;
+        }
         const old = files.get(path);
         paths.push([r.method(), path]);
         if (r.method() === "GET") return old ? send(old) : send({}, 404);
@@ -102,18 +115,18 @@ try {
         .fill(provider === "github" ? "github_pat_test" : "test-token");
       await click("测试连接");
       await expect(p.getByRole("status")).toContainText("校验通过", {
-        timeout: 30000,
+        timeout: 65000,
       });
       await p.locator('input[value="device"]').check();
       await click("绑定并保存");
       await expect(p.getByRole("status")).toContainText(
         /升级增量进度完成|拉取完成|已同步，无需更新/,
-        { timeout: 60000 },
+        { timeout: 90000 },
       );
       const sync = async () => {
         await p.locator(".sync-settings .full").click();
         await expect(p.locator(".sync-settings .full")).toBeEnabled({
-          timeout: 30000,
+          timeout: 65000,
         });
         await expect(p.getByRole("status")).not.toContainText(/失败|拒绝|错误/);
       };
@@ -125,6 +138,7 @@ try {
       return { p, sync, star };
     }
     const a = await device();
+    if (provider === "gitee") expect(recovered).toBeTruthy();
     const index = () =>
       JSON.parse(Buffer.from(files.get("progress.json").content, "base64"));
     expect(index().schema).toBe(schema);
@@ -176,12 +190,12 @@ try {
     await b.p.locator(".transfer summary").click();
     await b.p.getByRole("button", { name: "校验远端数据" }).click();
     await expect(b.p.getByRole("status")).toContainText("校验失败", {
-      timeout: 30000,
+      timeout: 65000,
     });
     files.set(victim, previous);
     await b.p.getByRole("button", { name: "重建本地缓存" }).click();
     await expect(b.p.getByRole("status")).toContainText("已重建进度缓存", {
-      timeout: 30000,
+      timeout: 65000,
     });
     expect(errors).toEqual([]);
     await a.p.close();

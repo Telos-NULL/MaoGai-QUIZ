@@ -1,3 +1,4 @@
+import { temporary } from "./transport.js";
 import { ask } from "../navigation";
 import { computed, ref, nextTick, watch } from "vue";
 import {
@@ -587,13 +588,19 @@ export async function run(mode = "智能", options = {}) {
   const job = {
     controller,
     stats: metrics(),
+    transport: config.value.transport,
     signal: controller.signal,
     reason: options.reason,
     started: Date.now(),
     writing: false,
     report(step, method = "") {
       controller.signal.throwIfAborted();
-      phase.value = step + (method ? " · " + method : "");
+      phase.value =
+        (job.progress
+          ? "已核对 " + job.progress.done + "/" + job.progress.total + " · "
+          : "") +
+        step +
+        (method ? " · " + method : "");
       job.writing = method === "PUT" || method === "POST";
     },
   };
@@ -610,7 +617,12 @@ export async function run(mode = "智能", options = {}) {
           job.retry = retry;
           return await operation(mode, options, job);
         } catch (e) {
-          if (mode !== "智能" || ![409, 422].includes(e.status) || retry >= 2)
+          if (
+            mode !== "智能" ||
+            e.requestStep?.includes("GET") ||
+            ![409, 422].includes(e.status) ||
+            retry >= 2
+          )
             throw e;
           job.signal.throwIfAborted();
           job.report("远端有新提交，重新合并");
@@ -633,24 +645,21 @@ export async function run(mode = "智能", options = {}) {
   } catch (e) {
     if (currentTask !== job) return;
     const transient =
-      e instanceof TypeError ||
-      e.name === "TimeoutError" ||
-      [409, 429].includes(e.status) ||
-      e.status >= 500;
+      temporary(e) || [409, 429].includes(e.status) || e.status >= 500;
     const detail =
       e.name === "SyntaxError"
         ? "远端数据格式错误，未导入"
         : e.name === "TimeoutError"
           ? "请求超时"
           : e instanceof TypeError
-            ? "请求未完成，请检查网络、代理或跨域限制"
+            ? "本地处理数据时出错，请检查浏览器兼容性或远端数据"
             : e.message;
     const prefix =
       label.value +
       " · " +
-      phase.value +
+      (e.requestStep || phase.value) +
       " · " +
-      ((Date.now() - job.started) / 1000).toFixed(1) +
+      ((e.requestMs ?? Date.now() - job.started) / 1000).toFixed(2) +
       " 秒" +
       (e.status ? " · HTTP " + e.status : "");
     status.value = prefix + " · " + detail;
@@ -661,7 +670,7 @@ export async function run(mode = "智能", options = {}) {
 
     if (!options.form && ["智能", "推送", "拉取"].includes(mode)) {
       if (transient && config.value.auto && secret.value) {
-        delay = retryDelay(attempt.value++);
+        delay = Math.max(retryDelay(attempt.value++), e.retryAfter || 0);
         status.value += "，稍后重试";
       } else {
         paused.value = true;
@@ -693,7 +702,7 @@ export async function run(mode = "智能", options = {}) {
           " · 失败 · " +
           prefix +
           " · " +
-          (e instanceof TypeError
+          (e.network
             ? "网络请求失败"
             : e.name === "TimeoutError"
               ? "超时"

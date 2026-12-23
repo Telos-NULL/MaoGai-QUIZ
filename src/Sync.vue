@@ -338,6 +338,17 @@ async function upload(e) {
       ><input type="checkbox" v-model="b.auto" /> 启用自动同步</label
     >
     <fieldset :disabled="busy || working">
+      <label
+        >同步传输模式<SelectMenu
+          title="同步传输模式"
+          v-model="b.transport"
+          :options="[
+            { value: 'auto', label: '自动适配（推荐）' },
+            { value: 'fast', label: '高速模式' },
+            { value: 'stable', label: '稳定模式' },
+            { value: 'compatible', label: '兼容模式（单线程）' },
+          ]"
+      /></label>
       <div v-if="b.repo" class="box">
         {{ label }} · {{ repoUrl(platform, b.repo) }} / {{ b.branch }}　{{
           state
@@ -563,11 +574,10 @@ async function upload(e) {
           {{ (transfer.ms / 1000).toFixed(1) }} 秒 · 缓存命中
           {{ transfer.hits }} 次<br />
           上传 {{ (transfer.sent / 1024).toFixed(1) }} KB · 下载
-          {{
-            (transfer.received / 1024).toFixed(1)
-          }}
+          {{ (transfer.received / 1024).toFixed(1) }}
           KB（接口正文，未计压缩）<br />分片上传 {{ transfer.writes }} · 下载
-          {{ transfer.reads }}
+          {{ transfer.reads }}<br />单分片重试 {{ transfer.retries || 0 }} 次 ·
+          备用读取成功 {{ transfer.blobs || 0 }} 次
         </p>
         <label v-if="!remote?.index && !b.v2"
           >存储模式<SelectMenu

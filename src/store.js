@@ -107,6 +107,7 @@ function snapshot() {
     safe.providers[p] = {
       publicApproved: providers[p].publicApproved === true,
       files: providers[p].files,
+      transport: providers[p].transport,
       v2: providers[p].v2 || 0,
       uncertain,
       log,

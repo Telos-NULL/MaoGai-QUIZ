@@ -717,3 +717,105 @@ test("短任务归档、长版本链、旧索引历史恢复与关缓存读取",
   assert.deepEqual((await cold.read("before")).data, d);
   assert.deepEqual((await cold.read()).data, changed);
 });
+
+import { transport } from "../src/sync/transport.js";
+test("分片传输策略区分平台和模式，失败后降速，取消立即终止等待", async () => {
+  for (const [mode, github, gitee] of [
+    ["auto", 3, 1],
+    ["fast", 4, 2],
+    ["stable", 1, 1],
+    ["compatible", 1, 1],
+  ]) {
+    assert.equal(transport(false, { transport: mode }).parallel(), github);
+    assert.equal(transport(true, { transport: mode }).parallel(), gitee);
+  }
+  const controller = new AbortController();
+  const task = { signal: controller.signal, report: () => controller.abort() };
+  const policy = transport(false, task);
+  let attempts = 0;
+  await assert.rejects(
+    policy.read("data", async () => {
+      attempts++;
+      throw Object.assign(Error("连接失败"), { network: true });
+    }),
+    { name: "AbortError" },
+  );
+  assert.equal(policy.parallel(), 1);
+  assert.equal(attempts, 1);
+});
+test("Gitee 分片网络失败后使用同分支目录中的 Blob 版本并校验内容", async () => {
+  const original = global.fetch;
+  const key =
+    "maogai/data/fe8866dde5301c6afcbcf4a4b969fa8201a6d08dd2497439eacfc293bc3a00e5.json";
+  const text = serializeProgress({ schema: "maogai-2023/1" });
+  const sha = "a".repeat(40);
+  const paths = [];
+  const stats = { sent: 0, received: 0, requests: 0 };
+  try {
+    global.fetch = async (url, opts) => {
+      const u = new URL(url);
+      paths.push(u.pathname);
+      assert.equal(opts.method, "GET");
+      if (u.pathname.endsWith("/git/blobs/" + sha))
+        return Response.json({ content: Buffer.from(text).toString("base64") });
+      assert.equal(u.searchParams.get("ref"), "dev/test");
+      if (u.pathname.endsWith("/contents/maogai/data"))
+        return Response.json([
+          { name: key.split("/").pop(), sha, type: "file" },
+        ]);
+      throw new TypeError("Failed to fetch");
+    };
+    const api = client("gitee", "user/data", "mock", "dev/test", { stats });
+    assert.deepEqual(await api.readPart(key), { text, sha });
+    assert.equal(stats.blobs, 1);
+    assert.equal(stats.retries, 2);
+    assert.equal(paths.length, 4);
+  } finally {
+    global.fetch = original;
+  }
+});
+test("权限与解析错误不重试，错误标明具体文件且不暴露凭据", async () => {
+  const original = global.fetch;
+  try {
+    for (const status of [401, 403, 200]) {
+      let calls = 0;
+      global.fetch = async () => {
+        calls++;
+        return new Response("invalid", { status });
+      };
+      const api = client("github", "user/data", "github_pat_mock", "main");
+      await assert.rejects(
+        api.readPart("maogai/items/test.json"),
+        (e) =>
+          e.requestStep === "读取 maogai/items/test.json · GET" &&
+          e.requestMs >= 0 &&
+          !e.message.includes("github_pat_mock") &&
+          (status === 200 ? e.name === "SyntaxError" : e.status === status),
+      );
+      assert.equal(calls, 1);
+    }
+  } finally {
+    global.fetch = original;
+  }
+});
+test("持续失败只重试三次，最后的失败保留文件和请求类型", async () => {
+  const original = global.fetch;
+  try {
+    let calls = 0;
+    global.fetch = async (url) => {
+      if (url.includes("maogai/items?")) return Response.json([]);
+      calls++;
+      return Response.json({}, { status: 503 });
+    };
+    const api = client("github", "user/data", "github_pat_mock", "main");
+    await assert.rejects(
+      api.readPart("maogai/items/test.json"),
+      (e) =>
+        e.status === 503 &&
+        e.requestStep === "读取 maogai/items/test.json · GET",
+    );
+    assert.equal(calls, 4);
+  } finally {
+    global.fetch = original;
+  }
+});

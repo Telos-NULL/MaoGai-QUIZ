@@ -1,3 +1,4 @@
+import { transport } from "./transport.js";
 import { bytes, digest } from "./chunks.js";
 import { validate, serializeProgress } from "../core.js";
 export const names = { gitee: "Gitee", github: "GitHub" };
@@ -50,6 +51,7 @@ export function client(platform, input, token, branch = "", task = {}) {
 
   let head, cache, root;
   const stats = task.stats;
+  const policy = transport(gitee, task);
   async function request(
     suffix = "",
     method = "GET",
@@ -70,56 +72,84 @@ export function client(platform, input, token, branch = "", task = {}) {
             : suffix.startsWith("/contents?")
               ? "核对仓库根目录"
               : "读取 " + file;
-    const timeout = AbortSignal.timeout(
-      writing
-        ? 30000
-        : !suffix || suffix.startsWith("/branches")
-          ? 10000
-          : 15000,
-    );
-    task.report?.(step, method);
-    if (stats) {
-      stats.requests++;
-      if (body) stats.sent += bytes(JSON.stringify(body));
-    }
-    const res = await fetch(base + suffix, {
-      method,
-      redirect: "error",
-      credentials: "omit",
-      cache: "no-store",
-      signal: task.signal ? AbortSignal.any([task.signal, timeout]) : timeout,
-      headers: {
-        Authorization: "Bearer " + token.trim(),
-        Accept: raw
-          ? "application/vnd.github.raw+json"
-          : gitee
-            ? "application/json"
-            : "application/vnd.github+json",
-        "Content-Type": "application/json",
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!res.ok)
-      throw Object.assign(
-        Error(
-          {
-            401: "令牌无效或已过期",
-            403: writing
-              ? "写入被拒绝，请检查仓库文件写权限、分支保护或访问频率"
-              : "权限不足或访问频率受限",
-            404: "仓库、分支或版本不存在，请检查授权",
-            409: "远程版本已变化，请重新同步",
-            422: "文件版本或分支有变，请重新检查",
-            429: "请求频繁，请稍后重试",
-          }[res.status] || names[platform] + " 请求失败 " + res.status,
-        ),
-        { status: res.status },
-      );
-    const text = await res.text();
-    if (stats) stats.received += bytes(text);
-    const response = raw ? text : JSON.parse(text);
+    if (!writing && file.startsWith("maogai/")) await policy.pace();
     task.signal?.throwIfAborted();
-    return response;
+    const started = Date.now();
+    try {
+      const timeout = AbortSignal.timeout(
+        writing
+          ? 30000
+          : !suffix || suffix.startsWith("/branches")
+            ? 10000
+            : 15000,
+      );
+      task.report?.(step, method);
+      if (stats) {
+        stats.requests++;
+        if (body) stats.sent += bytes(JSON.stringify(body));
+      }
+      const network = (e) => {
+        task.signal?.throwIfAborted();
+        if (timeout.aborted) throw timeout.reason;
+        if (e instanceof TypeError)
+          throw Object.assign(
+            Error("浏览器未能完成网络请求，请检查连接、代理或跨域限制"),
+            { network: true },
+          );
+        throw e;
+      };
+      const res = await fetch(base + suffix, {
+        method,
+        redirect: "error",
+        credentials: "omit",
+        cache: "no-store",
+        signal: task.signal ? AbortSignal.any([task.signal, timeout]) : timeout,
+        headers: {
+          Authorization: "Bearer " + token.trim(),
+          Accept: raw
+            ? "application/vnd.github.raw+json"
+            : gitee
+              ? "application/json"
+              : "application/vnd.github+json",
+          ...(writing ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      }).catch(network);
+      if (!res.ok)
+        throw Object.assign(
+          Error(
+            {
+              401: "令牌无效或已过期",
+              403: writing
+                ? "写入被拒绝，请检查仓库文件写权限、分支保护或访问频率"
+                : "权限不足或访问频率受限",
+              404: "仓库、分支或版本不存在，请检查授权",
+              409: "远程版本已变化，请重新同步",
+              422: "文件版本或分支有变，请重新检查",
+              429: "请求频繁，请稍后重试",
+            }[res.status] || names[platform] + " 请求失败 " + res.status,
+          ),
+          {
+            status: res.status,
+            retryAfter:
+              Math.max(0, Number(res.headers.get("retry-after")) || 0) * 1000,
+          },
+        );
+      const text = await res.text().catch(network);
+      if (stats) stats.received += bytes(text);
+      const response = raw ? text : JSON.parse(text);
+      task.signal?.throwIfAborted();
+      return response;
+    } catch (e) {
+      task.signal?.throwIfAborted();
+      e.requestStep =
+        step +
+        " · " +
+        method +
+        (suffix.startsWith("/git/blobs/") ? " · Blob" : "");
+      e.requestMs = Date.now() - started;
+      throw e;
+    }
   }
   function emptyRepository() {
     return Error(
@@ -223,6 +253,9 @@ export function client(platform, input, token, branch = "", task = {}) {
         );
       return null;
     }
+    return decodeFile(f, file);
+  }
+  async function decodeFile(f, file) {
     if (!f?.sha || typeof f.sha !== "string") throw Error("远端文件缺少版本号");
     if (!/^[a-z0-9_-]+$/i.test(f.sha)) throw Error("远端文件版本无效");
 
@@ -334,7 +367,41 @@ export function client(platform, input, token, branch = "", task = {}) {
   }
   const readBoard = () => cached("README.md");
   const readProgress = (ref) => cached("progress.json", ref);
-  const readPart = (file, ref) => readFile(file, ref || branch);
+  async function readPart(file, ref = branch) {
+    const started = Date.now();
+    try {
+      return await policy.read(
+        file,
+        () => readFile(file, ref),
+        async () => {
+          // Resolve the Git object id from the same directory/ref, never from the file name.
+          const i = file.lastIndexOf("/");
+          const entries = await request(
+            "/contents/" + file.slice(0, i) + "?ref=" + encodeURIComponent(ref),
+            "GET",
+            undefined,
+            false,
+            file,
+          );
+          const entry =
+            Array.isArray(entries) &&
+            entries.find(
+              (x) => x.name === file.slice(i + 1) && x.type === "file",
+            );
+          if (!entry || !/^[a-f0-9]{40,64}$/i.test(entry.sha)) return null;
+          const result = await decodeFile({ sha: entry.sha }, file);
+          if ((await digest(result.text)) !== file.slice(i + 1, -5))
+            throw Error("备用分片校验失败，已停止同步");
+          return result;
+        },
+      );
+    } catch (e) {
+      task.signal?.throwIfAborted();
+      e.requestStep ??= "读取 " + file + " · GET";
+      e.requestMs ??= Date.now() - started;
+      throw e;
+    }
+  }
   async function createPart(file, text) {
     // Create only. A retry after interruption may find the same immutable file.
     try {
@@ -380,6 +447,7 @@ export function client(platform, input, token, branch = "", task = {}) {
     writeBoard,
     readProgress,
     readPart,
+    parallel: policy.parallel,
     createPart,
     writeIndex,
     useCache,
