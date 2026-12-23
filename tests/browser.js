@@ -932,6 +932,88 @@ try {
   await press("我的");
   await expect(study.locator("main")).toContainText("累计已刷 960 / 960");
   await study.close();
+  const sample = bank.find((q) => q.id === "1-45");
+  for (const picks of ["AB", "ABCD", "ABD", "ABC", "preview"]) {
+    const test = await browser.newPage({
+      viewport: { width: 375, height: 760 },
+      colorScheme: picks === "ABD" ? "dark" : "light",
+    });
+    test.setDefaultTimeout(3500);
+    const tap = (name) =>
+      test.getByRole("button", { name, exact: true }).first().click();
+    await test.goto("http://127.0.0.1:4188/MaoGai-QUIZ/");
+    await tap("跳过");
+    await tap("我的");
+    await test.getByLabel("打乱选项", { exact: true }).check();
+    await tap("题库");
+    await test.getByPlaceholder(/搜索题干/).fill(sample.id);
+    await tap("练习本题");
+    const options = test.locator(".option");
+    const order = (await options.locator("span").allTextContents()).map(
+      (text) => Object.keys(sample.o).find((k) => sample.o[k] === text),
+    );
+    const letters = (keys) =>
+      order.map((key, i) => (keys.includes(key) ? "ABCD"[i] : "")).join("");
+    const layout = await optionLayout(test);
+    for (const key of picks === "preview" ? "D" : picks)
+      await options.nth(order.indexOf(key)).click();
+    await expect(test.locator(".option:is(.correct,.missed,.bad)")).toHaveCount(
+      0,
+    );
+    await tap(picks === "preview" ? "查看答案" : "提交答案");
+    const box = test.locator(".exercise .box");
+    await expect(box).toContainText("正确答案 " + letters("ABC"));
+    expect(await optionLayout(test)).toEqual(layout);
+    const missed = picks === "AB" || picks === "ABD";
+    const wrong = picks.includes("D");
+    await expect(test.locator(".option.correct")).toHaveCount(missed ? 2 : 3);
+    await expect(test.locator(".option.missed")).toHaveCount(Number(missed));
+    await expect(test.locator(".option.bad")).toHaveCount(Number(wrong));
+    if (missed) {
+      await expect(box).toContainText("漏选 " + letters("C"));
+      await expect(test.locator(".option.missed")).toHaveCSS(
+        "border-top-style",
+        "dashed",
+      );
+    }
+    if (wrong) await expect(box).toContainText("错选 " + letters("D"));
+    if (missed || wrong)
+      await expect(box).toContainText("你的答案 " + letters(picks));
+    await expect(box).toContainText(
+      wrong
+        ? "回答错误"
+        : missed
+          ? "回答不完整"
+          : picks === "preview"
+            ? "未作答"
+            : "回答正确",
+    );
+    await test.close();
+  }
+  const exam = await browser.newPage({
+    viewport: { width: 1200, height: 880 },
+  });
+  exam.setDefaultTimeout(4000);
+  const examClick = (name) =>
+    exam.getByRole("button", { name, exact: true }).first().click();
+  await exam.goto("http://127.0.0.1:4188/MaoGai-QUIZ/");
+  await examClick("跳过");
+  await exam.locator(".tile").nth(3).click();
+  await examClick("开始考试 · 25 题");
+  const multiTile = exam.locator(".tiles button").nth(20);
+  await multiTile.click();
+  await expect(exam.locator(".kind-label")).toHaveText("多选题");
+  await exam.locator(".option").first().click();
+  await expect(
+    exam.locator(".option:is(.correct,.missed,.bad), .exercise .box"),
+  ).toHaveCount(0);
+  await examClick("交卷");
+  await exam.locator("dialog[open] .accept").click();
+  await examClick("完整回顾");
+  await multiTile.click();
+  await expect(exam.locator(".exercise .box")).toContainText("漏选");
+  await expect(exam.locator(".option.missed").first()).toBeVisible();
+  await exam.close();
   expect(errors).toHaveLength(0);
   console.log("Browser checks passed", tmpdir());
 } finally {

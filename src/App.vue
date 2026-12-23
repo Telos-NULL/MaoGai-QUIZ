@@ -558,6 +558,34 @@ const answer = (x) =>
         : "",
     )
     .join("");
+// Only grade submitted multi-select answers. Use the displayed order for letters.
+const multiResult = computed(() => {
+  if (
+    !shown.value ||
+    active.value.read ||
+    q.value.k !== "多选" ||
+    !answered(active.value, item.value)
+  )
+    return null;
+  const { order, pick } = item.value;
+  const result = { picked: "", missed: "", wrong: "", states: {} };
+  [...order].forEach((key, i) => {
+    const chosen = pick.includes(key);
+    const right = q.value.a.includes(key);
+    const letter = "ABCD"[i];
+    if (chosen) result.picked += letter;
+    if (right && !chosen) result.missed += letter;
+    if (!right && chosen) result.wrong += letter;
+    result.states[key] = right
+      ? chosen
+        ? "correct"
+        : "missed"
+      : chosen
+        ? "bad"
+        : "";
+  });
+  return result;
+});
 const fields = {
   page,
   mode,
@@ -1657,26 +1685,61 @@ const recent = computed(() =>
               :class="[
                 'option',
                 {
-                  selected: item.pick.includes(k),
-                  correct: shown && q.a.includes(k),
-                  bad: shown && item.pick.includes(k) && !q.a.includes(k),
+                  selected:
+                    item.pick.includes(k) &&
+                    (q.k !== '多选' || !shown || !!multiResult),
                 },
+                multiResult
+                  ? multiResult.states[k]
+                  : {
+                      correct: shown && q.a.includes(k),
+                      bad:
+                        shown &&
+                        q.k !== '多选' &&
+                        item.pick.includes(k) &&
+                        !q.a.includes(k),
+                    },
               ]"
               @click="choose(k)"
             >
               <b>{{ "ABCD"[i] }}</b>
               <span>{{ q.o[k] }}</span>
             </button>
-            <div v-if="shown" class="box">
-              {{
-                active.read
-                  ? "背题"
-                  : !answered(active, item)
-                    ? "未作答"
-                    : item.pick === q.a
-                      ? "回答正确"
-                      : "回答错误"
-              }}　正确答案 <b>{{ answer(item) }}</b>
+            <div
+              v-if="shown"
+              class="box"
+              :class="{
+                'multi-error': multiResult?.missed || multiResult?.wrong,
+              }"
+            >
+              <template
+                v-if="multiResult && (multiResult.missed || multiResult.wrong)"
+              >
+                <strong>{{
+                  multiResult.wrong ? "回答错误" : "回答不完整"
+                }}</strong>
+                <div>
+                  你的答案 <b>{{ multiResult.picked }}</b>　正确答案
+                  <b>{{ answer(item) }}</b>
+                </div>
+                <b v-if="multiResult.missed" class="missed-label"
+                  >漏选 {{ multiResult.missed }}</b
+                >
+                <b v-if="multiResult.wrong" class="red"
+                  >错选 {{ multiResult.wrong }}</b
+                >
+              </template>
+              <template v-else>
+                {{
+                  active.read
+                    ? "背题"
+                    : !answered(active, item)
+                      ? "未作答"
+                      : item.pick === q.a
+                        ? "回答正确"
+                        : "回答错误"
+                }}　正确答案 <b>{{ answer(item) }}</b>
+              </template>
               <button @click="showDetail(q)">本题记录</button>
             </div>
             <div v-else-if="!active.exam" class="flex answer-actions">

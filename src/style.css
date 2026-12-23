@@ -12,6 +12,8 @@
   --tint: #e0f3ea;
   --red: #ad3632;
   --pink: #ffe8e2;
+  --missed: #974000;
+  --missed-bg: #ffefdc;
   background: var(--bg);
   color: var(--text);
 }
@@ -26,6 +28,8 @@
   --tint: #234a42;
   --red: #ffad94;
   --pink: #57322b;
+  --missed: #ffbf76;
+  --missed-bg: #49301d;
 }
 * {
   box-sizing: border-box;
@@ -333,6 +337,23 @@ html:has(.exercise) {
 .option.bad b {
   background: #ad3632;
   color: white;
+}
+.exercise .option.missed {
+  border: 1px dashed var(--missed);
+  color: var(--missed);
+  background: var(--missed-bg);
+}
+.option.missed b {
+  color: white;
+  background: #a34700;
+}
+.box.multi-error {
+  color: var(--text);
+  background: var(--bg);
+}
+.missed-label {
+  color: var(--missed);
+  margin-right: 12px;
 }
 button.correct,
 .box {
