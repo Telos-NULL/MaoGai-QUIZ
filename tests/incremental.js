@@ -142,6 +142,13 @@ try {
     const index = () =>
       JSON.parse(Buffer.from(files.get("progress.json").content, "base64"));
     expect(index().schema).toBe(schema);
+    const board = () =>
+      Buffer.from(files.get("README.md").content, "base64").toString();
+    expect(board()).toContain(
+      "当前索引引用 " + index().parts.length + " 个分片",
+    );
+    expect(board()).toContain("版本 " + index().version + " ·");
+    expect(board()).toContain("maogai/data/");
     const b = await device();
     await a.sync();
     paths.length = 0;
@@ -162,6 +169,8 @@ try {
       ([m, k]) => m === "GET" && k.startsWith("maogai/"),
     );
     expect(fetched).toHaveLength(1);
+    expect(board()).toContain("maogai/favorites/");
+    expect(board()).toContain("版本 " + index().version + " ·");
     const fav = index().parts.find((x) => x.kind === "favorites");
     expect(
       Object.keys(

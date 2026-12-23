@@ -8,7 +8,7 @@ import {
 const percent = (n, d) => (d ? Math.round((n * 1000) / d) / 10 + "%" : "—");
 const score = (n) => String(Math.round(n * 100) / 100);
 const name = (i) => (i ? "第" + "一二三四五六七八"[i - 1] + "章" : "导论");
-export function renderBoard(data, files, share = true) {
+export function renderBoard(data, files, share = true, context = {}) {
   const rows = records(data),
     p = coverage(data, rows, share);
   const lines = [
@@ -112,13 +112,106 @@ export function renderBoard(data, files, share = true) {
         "| " + byId[r.id].id + " | " + (r.ok ? "正确" : "错误") + " |",
       );
   }
+  lines.push("", ...storageGuide(context), "");
+  return lines.join("\n");
+}
+
+const descriptions = {
+  data: "基础数据、学习轮次与规则",
+  favorites: "收藏与取消收藏记录",
+  review: "移出错题本的记录",
+  archive: "合并保存的已完成练习和考试",
+  active: "独立保存的任务，包括进行中的练习和较大的已完成任务",
+  items: "长任务的答题明细，每页最多 80 题",
+  parents: "长任务版本链中的历史版本标识",
+};
+
+function storageGuide({ repo, remote }) {
+  const index = remote?.index;
+  const lines = ["## 存储概览", ""];
+  if (repo) lines.push("数据仓库 · `" + repo + "`", "");
+  if (index) {
+    lines.push(
+      "增量存储 V2 · `maogai-2023/2` · 版本 " +
+        index.version +
+        " · 当前索引引用 " +
+        index.parts.length +
+        " 个分片",
+      "",
+      "下表只统计当前索引引用的分片，未计入迁移备份和仅供历史版本使用的文件。",
+    );
+  } else if (remote) lines.push("单文件存储 V1 · `maogai-2023/1`");
+  else
+    lines.push(
+      remote === null
+        ? "远端尚未创建进度文件。"
+        : "请先检查远端进度，再预览文件结构。",
+    );
+
   lines.push(
     "",
-    "## 文件说明",
+    "## 文件结构说明",
     "",
-    "- `progress.json` 保存明文进度或 V2 索引。使用 V2 时请一并保留 `maogai/` 下的分片和备份。",
-    "- `README.md` 由毛概刷题自动生成，同步时会覆盖整个文件。",
-    "",
+    "| 文件或目录 | 用途 |",
+    "| --- | --- |",
+    "| [README.md](./README.md) | 自动生成的学习档案。更新时会覆盖整个文件 |",
   );
-  return lines.join("\n");
+  if (remote)
+    lines.push(
+      "| [progress.json](./progress.json) | " +
+        (index
+          ? "当前版本的索引，记录分片顺序和校验信息"
+          : "完整学习进度，含答题记录、收藏和学习轮次") +
+        " |",
+    );
+  if (index) {
+    const counts = new Map();
+    for (const { kind } of index.parts)
+      counts.set(kind, (counts.get(kind) || 0) + 1);
+    for (const [kind, label] of Object.entries(descriptions)) {
+      if (!counts.has(kind)) continue;
+      const dir = "maogai/" + kind + "/";
+      lines.push(
+        "| [" +
+          dir +
+          "](./" +
+          dir +
+          ") | " +
+          label +
+          "（" +
+          counts.get(kind) +
+          " 个分片） |",
+      );
+    }
+    if (
+      typeof index.backup === "string" &&
+      /^maogai\/backup\/[a-f0-9]{64}\.json$/.test(index.backup)
+    )
+      lines.push(
+        "| [maogai/backup/](./" +
+          index.backup +
+          ") | 从 V1 迁移时保存的备份索引，恢复时还需要它引用的分片 |",
+      );
+    lines.push(
+      "",
+      "分片按内容命名，文件名为 64 位小写十六进制 SHA-256 摘要加 `.json`。同步时可复用相同内容、读取本地缓存并校验文件完整性。",
+    );
+  }
+  lines.push(
+    "",
+    "## 数据安全与恢复",
+    "",
+    "- 进度以 UTF-8 明文 JSON 保存，未加密。访问令牌不会写入仓库。公开仓库中的学习记录对所有人可见。",
+    "- 请勿手动修改、重命名或删除进度文件。" +
+      (index
+        ? "旧分片可能仍被历史版本或迁移备份引用，请保留整个 `maogai/` 目录。"
+        : ""),
+    "- 更换设备时，在「同步配置」绑定同一仓库和分支，执行「智能同步」。",
+    "- 恢复前先在「同步配置 → 增量同步与缓存」导出完整备份，再到「同步配置 → 远程历史版本」选择要恢复的版本。",
+  );
+  if (index)
+    lines.push(
+      "- 如遇分片读取异常，可在「同步配置 → 增量同步与缓存」中使用「校验远端数据」或「重建本地缓存」。",
+    );
+  return lines;
 }

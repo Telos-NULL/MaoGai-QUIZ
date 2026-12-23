@@ -650,7 +650,12 @@ async function upload(e) {
           </button>
           <div v-if="previewBoard">
             <small>本地进度预览，发布时以同步后的记录为准。</small>
-            <pre>{{ renderBoard(data, b.files, prefs.shareDuplicates) }}</pre>
+            <pre>{{
+              renderBoard(data, b.files, prefs.shareDuplicates, {
+                repo: b.repo,
+                remote,
+              })
+            }}</pre>
           </div>
         </template>
         <p>

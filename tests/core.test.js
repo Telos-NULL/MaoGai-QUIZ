@@ -819,3 +819,25 @@ test("持续失败只重试三次，最后的失败保留文件和请求类型",
     global.fetch = original;
   }
 });
+
+test("学习档案按远端索引列出分片与迁移备份，兼容单文件和空仓库", () => {
+  const show = (remote) =>
+    renderBoard(empty(), fileDefaults(), true, { repo: "demo/data", remote });
+  assert.doesNotMatch(show(null), /progress\.json/);
+  assert.match(show(undefined), /请先检查远端/);
+  const legacy = show({ data: empty() });
+  assert.match(legacy, /maogai-2023\/1/);
+  assert.doesNotMatch(legacy, /maogai\//);
+  const index = {
+    version: 7,
+    parts: ["data", "items", "items"].map((kind) => ({ kind })),
+    backup: "maogai/backup/" + "a".repeat(64) + ".json",
+  };
+  const md = show({ index });
+  assert.ok(md.includes("demo/data") && md.includes(index.backup));
+  assert.match(md, /版本 7 · 当前索引引用 3 个分片/);
+  assert.match(md, /maogai\/items.*2 个分片/);
+  assert.doesNotMatch(md, /maogai\/favorites/);
+  index.backup = "https://example.org/";
+  assert.doesNotMatch(show({ index }), /example\.org/);
+});

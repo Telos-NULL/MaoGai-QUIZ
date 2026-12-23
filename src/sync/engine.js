@@ -247,10 +247,13 @@ function log(text) {
     ...b.log,
   ].slice(0, 50);
 }
-async function updateBoard(api, target, files, job) {
+async function updateBoard(api, target, files, job, repo) {
   const old = await api.readBoard();
   job.signal.throwIfAborted();
-  const board = renderBoard(target, files, prefs.value.shareDuplicates);
+  const board = renderBoard(target, files, prefs.value.shareDuplicates, {
+    repo,
+    remote: remote.value,
+  });
   if (board === old?.text) return "";
   await api.writeBoard(board, old?.sha);
   return "已更新 README";
@@ -558,7 +561,13 @@ async function operation(
   let boardNote = "";
   if (mode !== "拉取" && files.enabled && (!isPublic || files.publicBoard)) {
     try {
-      boardNote = await updateBoard(api, upload ? target : cloud, files, job);
+      boardNote = await updateBoard(
+        api,
+        upload ? target : cloud,
+        files,
+        job,
+        info.repo,
+      );
       signal.throwIfAborted();
     } catch (e) {
       signal.throwIfAborted();

@@ -174,6 +174,9 @@ try {
   await p.locator(".file-options summary").click();
   await click("预览 README");
   await expect(p.locator(".file-options pre")).toContainText("章节进度");
+  await expect(p.locator(".file-options pre")).toHaveText(
+    Buffer.from(board.content, "base64").toString(),
+  );
   await p.locator(".file-options summary").click();
   board = {
     sha: "custom",
