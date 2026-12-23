@@ -818,6 +818,7 @@ async function checkDraft() {
   }
   return true;
 }
+const questionMeta = ref(null);
 async function jump(i, forward = false) {
   if (card.value) return closeLayer(() => jump(i, forward));
   if (i < 0 || i >= active.value.items.length) return;
@@ -843,7 +844,8 @@ async function jump(i, forward = false) {
     touch();
     if (active.value.read) item.value.seen = true;
   }
-  window.scrollTo(0, 0);
+  await nextTick();
+  questionMeta.value?.scrollIntoView({ block: "start", behavior: "instant" });
 }
 function choose(k) {
   if (
@@ -1623,7 +1625,7 @@ const recent = computed(() =>
             <p v-if="active.name === '连对挑战'">
               当前连对 {{ combo(active).run }} · 最佳 {{ combo(active).best }}
             </p>
-            <div class="flex exercise-meta">
+            <div ref="questionMeta" class="flex exercise-meta">
               <strong class="kind-label">{{ q.k }}题</strong>
               <small>{{ chapter(q.c) }} · 原题 {{ q.n }}</small>
               <button
@@ -1651,6 +1653,7 @@ const recent = computed(() =>
             </h3>
             <button
               v-for="(k, i) in item.order"
+              :aria-pressed="item.pick.includes(k)"
               :class="[
                 'option',
                 {
@@ -1661,8 +1664,8 @@ const recent = computed(() =>
               ]"
               @click="choose(k)"
             >
-              <b>{{ "ABCD"[i] }}</b>{{ q.o[k]
-              }}<Check v-if="item.pick.includes(k)" class="end" />
+              <b>{{ "ABCD"[i] }}</b>
+              <span>{{ q.o[k] }}</span>
             </button>
             <div v-if="shown" class="box">
               {{

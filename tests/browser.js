@@ -8,6 +8,32 @@ const server = await preview({
   preview: { host: "127.0.0.1", port: 4188, strictPort: true },
 });
 let browser;
+async function checkQuestionTop(page) {
+  await expect
+    .poll(() =>
+      page.locator(".exercise-meta").evaluate((el) => {
+        const top = el.getBoundingClientRect().top;
+        const atBottom =
+          window.scrollY + innerHeight >=
+          document.documentElement.scrollHeight - 1;
+        return top >= 9 && (top <= 11 || atBottom);
+      }),
+    )
+    .toBe(true);
+}
+function optionLayout(page) {
+  return page.locator(".option span").evaluateAll((texts) =>
+    texts.map((text) => {
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return [
+        text.parentElement.offsetHeight,
+        text.offsetWidth,
+        range.getClientRects().length,
+      ];
+    }),
+  );
+}
 try {
   browser = await chromium.launch({ channel: process.env.BROWSER || "msedge" });
   const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -31,13 +57,16 @@ try {
   await click("开始使用");
   await p.screenshot({ path: join(tmpdir(), "mg-phone.png") });
   await click("开始顺序练习");
+  const singleLayout = await optionLayout(p);
   await p.locator(".option").nth(2).click();
   await see("回答正确");
+  expect(await optionLayout(p)).toEqual(singleLayout);
   await p.getByRole("button", { name: /题卡/ }).click();
   await expect(p.locator("aside")).toBeVisible();
   await p.goBack();
   await expect(p.locator("aside")).toBeHidden();
   await click("下一题");
+  await checkQuestionTop(p);
   await p.reload();
   await click("继续刷题");
   await see("原题 2");
@@ -781,9 +810,17 @@ try {
     exact: true,
   });
   await expect(study.locator(".kind-label")).toHaveText("多选题");
+  await checkQuestionTop(study);
   await expect(submitButton).toBeDisabled();
-  for (const width of [320, 390, 768, 1024, 1440]) {
+  for (const width of [320, 375, 390, 430, 768, 1024, 1440]) {
     await study.setViewportSize({ width, height: 844 });
+    const layout = await optionLayout(study);
+    const option = study.locator(".option").first();
+    await option.click();
+    await expect(option).toHaveAttribute("aria-pressed", "true");
+    expect(await optionLayout(study)).toEqual(layout);
+    await option.click();
+    expect(await optionLayout(study)).toEqual(layout);
     const submit = await submitButton.boundingBox();
     const next = await study.locator(".actions .primary").boundingBox();
     expect(submit.x).toBeCloseTo(next.x, 0);

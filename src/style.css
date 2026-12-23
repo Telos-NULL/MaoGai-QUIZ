@@ -273,6 +273,12 @@ progress {
   height: 9px;
   width: 19%;
 }
+html:has(.exercise) {
+  scrollbar-gutter: stable;
+}
+.exercise-meta {
+  scroll-margin-top: 10px;
+}
 .exercise {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
@@ -286,6 +292,7 @@ progress {
   line-height: 1.8;
 }
 .option {
+  display: flex;
   width: 100%;
   margin: 7px 0;
   padding: 14px;
@@ -295,6 +302,16 @@ progress {
   font-weight: 400;
   background: none;
   gap: 16px;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+.option span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.option:active {
+  transform: none;
 }
 .option b {
   font-size: 16px;
@@ -302,8 +319,20 @@ progress {
   padding: 3px 11px;
   border-radius: 9px;
 }
-.option.selected {
+.option.selected,
+.option.correct {
   border-color: var(--green);
+}
+.option.bad {
+  border-color: var(--red);
+}
+.option:is(.selected, .correct) b {
+  background: #146b59;
+  color: white;
+}
+.option.bad b {
+  background: #ad3632;
+  color: white;
 }
 button.correct,
 .box {
@@ -609,6 +638,12 @@ a {
   .exercise {
     display: block;
   }
+  .stem {
+    margin-block: 12px;
+  }
+  .option {
+    margin-block: 9px;
+  }
   aside {
     display: none;
   }
@@ -877,7 +912,7 @@ summary:active,
   transition-duration: 80ms;
 }
 @media (hover: hover) and (pointer: fine) {
-  button:where(:hover):not(.primary, .orange, .destructive) {
+  button:where(:hover):not(.primary, .orange, .destructive, .bad) {
     color: var(--green);
     background: var(--tint);
   }
