@@ -545,7 +545,7 @@ function taskLabel(s) {
 const count = (s) => s.items.filter((x) => answered(s, x)).length;
 const right = (s) =>
   s.items.filter((x) => x.at && x.pick === byId[x.id].a).length;
-import { examScore as marks } from "./core";
+import { examScore as marks, revise } from "./core";
 const duration = (sec) =>
   Math.floor(sec / 60) + "分" + Math.floor(sec % 60) + "秒";
 const answer = (x) =>
@@ -753,8 +753,7 @@ watch(
 );
 function touch(s = active.value) {
   s.time = Date.now();
-  s.parents.push(s.rev);
-  s.rev = uid();
+  revise(s);
 }
 function open(s, look = false) {
   cardFilter.value = "全部";

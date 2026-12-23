@@ -1,6 +1,9 @@
 import { merge, empty, records } from "../core.js";
 export const fileDefaults = () => ({
   compact: false,
+  storage: "auto",
+  cache: true,
+  archive: true,
   enabled: true,
   publicBoard: false,
   overview: true,
@@ -59,8 +62,16 @@ export function migrate(old = {}) {
         ? "github"
         : "gitee",
     providers: {
-      github: { ...github, ...providers?.github },
-      gitee: { ...binding(), ...providers?.gitee },
+      github: {
+        ...github,
+        ...providers?.github,
+        files: { ...fileDefaults(), ...providers?.github?.files },
+      },
+      gitee: {
+        ...binding(),
+        ...providers?.gitee,
+        files: { ...fileDefaults(), ...providers?.gitee?.files },
+      },
     },
   };
 }

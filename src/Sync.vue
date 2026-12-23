@@ -17,9 +17,11 @@ import { learningStats, uniqueQuestions, needsReview } from "./study";
 import { records, bank } from "./core";
 import { names, detect, repoUrl } from "./sync/platform";
 import { renderBoard } from "./sync/board";
+import { cacheFor } from "./sync/chunks";
 import { binding } from "./sync/plan";
 import {
   config as b,
+  transfer,
   platform,
   label,
   busy,
@@ -266,6 +268,8 @@ async function clear(unlink = false) {
         : null,
       keep ? "address" : "",
     );
+    const cache = await cacheFor([platform.value, c.repositoryId, c.branch]);
+    await cache?.prune(new Set()).catch(() => {});
     forgetRuntime();
     if (unlink) prefs.value.providers[platform.value] = binding();
     else c.mode = keep ? "address" : "";
@@ -542,11 +546,70 @@ async function upload(e) {
         <RefreshCw />智能同步
       </button>
 
+      <details v-if="unlocked" class="transfer">
+        <summary>增量同步与缓存</summary>
+        <p v-if="transfer">
+          上次操作 ·
+          {{
+            transfer.version
+              ? "增量 V2 · 版本 " +
+                transfer.version +
+                " · " +
+                transfer.parts +
+                " 个分片"
+              : "单文件或仓库检查"
+          }}<br />
+          {{ transfer.requests }} 次请求 ·
+          {{ (transfer.ms / 1000).toFixed(1) }} 秒 · 缓存命中
+          {{ transfer.hits }} 次<br />
+          上传 {{ (transfer.sent / 1024).toFixed(1) }} KB · 下载
+          {{
+            (transfer.received / 1024).toFixed(1)
+          }}
+          KB（接口正文，未计压缩）<br />分片上传 {{ transfer.writes }} · 下载
+          {{ transfer.reads }}
+        </p>
+        <label v-if="!remote?.index && !b.v2"
+          >存储模式<SelectMenu
+            title="进度存储模式"
+            v-model="b.files.storage"
+            :options="[
+              { value: 'auto', label: '自动 · 64 KB 起分片' },
+              { value: 'v2', label: '下次同步升级为 V2' },
+              { value: 'single', label: '保留单文件' },
+            ]"
+        /></label>
+        <p v-if="remote?.index || b.v2">
+          当前为增量同步 V2 · 版本 {{ remote?.index?.version || b.v2 }}
+        </p>
+        <p>
+          V2 先保存分片，再更新 progress.json
+          索引。请将其他设备更新到新版。旧版网页无法读取
+          V2，升级后保持分片模式。导出 JSON 仍是完整备份。
+        </p>
+        <label
+          ><input
+            type="checkbox"
+            v-model="b.files.cache"
+          />使用本地同步缓存</label
+        >
+        <label
+          ><input
+            type="checkbox"
+            v-model="b.files.archive"
+          />合并归档已完成的短练习</label
+        >
+        <div class="flex">
+          <button @click="run('校验')">校验远端数据</button
+          ><button @click="run('重建缓存')">重建本地缓存</button
+          ><button @click="download">导出完整备份</button>
+        </div>
+      </details>
       <details v-if="unlocked" class="file-options" :key="platform">
         <summary>远端文件设置</summary>
         <p>
           progress.json
-          为明文。旧版单行文件会在下次智能同步时自动调整排版，保留原有题号和历史。
+          及分片均为明文。新版可读取旧版单行文件，保留原有题号和历史。
         </p>
         <label
           ><input

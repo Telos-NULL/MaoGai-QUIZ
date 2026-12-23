@@ -581,3 +581,139 @@ test("两平台兼容单行及大型多行进度，README 创建及更新使用�
     global.fetch = original;
   }
 });
+
+import { incremental, metrics, schema } from "../src/sync/chunks.js";
+import { revise, checkpoint } from "../src/core.js";
+test("本地连续修改合并中间版本，保留可跨设备合并的检查点", () => {
+  const s = practice(1).sessions[0];
+  for (let i = 0; i < 100; i++) revise(s);
+  assert.deepEqual(s.parents, ["rev1"]);
+  const saved = s.rev;
+  checkpoint();
+  revise(s);
+  assert.deepEqual(s.parents, ["rev1", saved]);
+});
+function memoryRepo(data) {
+  const files = new Map(),
+    cacheMap = new Map();
+  let head = { sha: "old", text: JSON.stringify(data) },
+    written = [],
+    reads = [];
+  const api = {
+    readProgress: async () => head,
+    readPart: async (k) => {
+      reads.push(k);
+      return files.get(k);
+    },
+    createPart: async (k, text) => {
+      assert.ok(!files.has(k));
+      written.push(k);
+      files.set(k, { text });
+    },
+    writeIndex: async (text, sha) => {
+      assert.equal(head.sha, sha);
+      head = { sha: sha + "x", text };
+      return head.sha;
+    },
+  };
+  const cache = {
+    get: async (k) => cacheMap.get(k),
+    put: async (k, v) => cacheMap.set(k, v),
+    prune: async (keep) => {
+      for (const k of cacheMap.keys()) if (!keep.has(k)) cacheMap.delete(k);
+    },
+  };
+  const open = (force = false) => incremental(api, cache, {}, metrics(), force);
+  return { files, written, reads, open, api, cacheMap };
+}
+test("V1 迁移和历史重建完整，单题仅上传任务头及一页，收藏只改一个分片", async () => {
+  const d = practice(960),
+    f = fileDefaults();
+  const repo = memoryRepo(d);
+  const io = repo.open();
+  const current = await io.write(d, await io.read(), f);
+  assert.equal(current.index.schema, schema);
+  assert.ok(repo.files.has(current.index.backup));
+  assert.deepEqual((await io.read("commit")).data, d);
+  repo.reads.length = repo.written.length = 0;
+  assert.deepEqual((await io.read()).data, d);
+  assert.equal(repo.reads.length, 0);
+  const edited = structuredClone(d);
+  edited.sessions[0].items[101].pick = "A";
+  edited.sessions[0].items[101].at = 88;
+  edited.sessions[0].rev = "changed";
+  const next = await io.write(edited, current, f);
+  assert.equal(repo.written.length, 2);
+  for (const k of repo.written) repo.cacheMap.delete(k);
+  const fromSecond = await io.read();
+  assert.deepEqual(fromSecond.data, edited);
+  assert.equal(repo.reads.length, 2);
+  repo.written.length = 0;
+  edited.stars["0-1"] = { time: 12, on: true };
+  await io.write(edited, next, f);
+  assert.equal(repo.written.length, 1);
+  assert.match(repo.written[0], /favorites/);
+  const [key] = repo.written;
+  repo.files.delete(key);
+  await assert.rejects(repo.open(true).read(), /校验失败/);
+  await assert.rejects(repo.open().read(), /校验失败/);
+});
+test("迁移中断保留旧文件，并复用已成功上传的分片", async () => {
+  const d = practice(960),
+    repo = memoryRepo(d),
+    io = repo.open();
+  const create = repo.api.createPart;
+  repo.api.createPart = async (k, text) => {
+    if (repo.written.length === 4) throw Error("断网");
+    await create(k, text);
+  };
+  await assert.rejects(io.write(d, await io.read(), fileDefaults()), /断网/);
+  assert.equal((await io.read()).sha, "old");
+  repo.api.createPart = create;
+  await io.write(d, await io.read(), fileDefaults());
+  assert.deepEqual((await io.read()).data, d);
+  assert.equal(new Set(repo.written).size, repo.written.length);
+});
+test("迁移校验阻止损坏分片切换索引，非法索引不得读取任意路径", async () => {
+  const d = practice(5),
+    repo = memoryRepo(d),
+    io = repo.open();
+  repo.api.readPart = async () => ({ text: "{}" });
+  await assert.rejects(
+    io.write(d, await io.read(), fileDefaults()),
+    /校验失败/,
+  );
+  assert.equal((await io.read()).sha, "old");
+  repo.api.readProgress = async () => ({
+    sha: "bad",
+    text: JSON.stringify({ schema, parts: [{ kind: "../x", hash: "1" }] }),
+  });
+  await assert.rejects(io.read(), /校验失败/);
+});
+
+test("短任务归档、长版本链、旧索引历史恢复与关缓存读取", async () => {
+  const d = practice(32);
+  d.sessions[0].done = 52;
+  const active = practice(120).sessions[0];
+  active.id = "new";
+  active.rev = "two";
+  active.parents = Array.from({ length: 1050 }, (_, i) => String(i));
+  d.sessions.push(active);
+  d.dismissed = { "0-1": 10 };
+  d.round = { n: 2, time: 32, id: "round2" };
+  const repo = memoryRepo(d);
+  const io = repo.open();
+  const first = await io.write(d, await io.read(), fileDefaults());
+  assert.ok(first.index.parts.some((p) => p.kind === "archive"));
+  assert.equal(first.index.parts.filter((p) => p.kind === "parents").length, 3);
+  const saved = await repo.api.readProgress();
+  const changed = structuredClone(d);
+  changed.sessions[1].items[0].at = 999;
+  changed.sessions[1].rev = "three";
+  await io.write(changed, first, fileDefaults());
+  const latest = await repo.api.readProgress();
+  repo.api.readProgress = async (ref) => (ref === "before" ? saved : latest);
+  const cold = incremental(repo.api, null, {}, metrics());
+  assert.deepEqual((await cold.read("before")).data, d);
+  assert.deepEqual((await cold.read()).data, changed);
+});

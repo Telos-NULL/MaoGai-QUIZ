@@ -20,7 +20,9 @@ import {
   retryDelay,
   fileDefaults,
 } from "./plan.js";
-import { empty } from "../core.js";
+import { empty, checkpoint, serializeProgress } from "../core.js";
+import { cacheFor, incremental, metrics, bytes, threshold } from "./chunks.js";
+export const transfer = ref(null);
 
 export const platform = computed(() => prefs.value.activeProvider);
 export const config = computed(() => prefs.value.providers[platform.value]);
@@ -135,6 +137,7 @@ export function lock() {
   secret.value = "";
   status.value = "";
   remote.value = undefined;
+  transfer.value = null;
   versions.value = [];
 }
 function infoOf(b) {
@@ -276,6 +279,18 @@ async function operation(
     throw Error("仓库 ID 已变化。请先核实仓库归属，再解除旧绑定并重新绑定。");
 
   const sameRepo = b.repositoryId === info.repositoryId;
+  const cache = await cacheFor(
+    [platform.value, info.repositoryId, info.branch],
+    b.files.cache !== false || mode === "重建缓存",
+  );
+  const verify = ["校验", "重建缓存", "测试", "恢复"].includes(mode);
+  if (mode === "重建缓存") {
+    if (!cache) throw Error("浏览器缓存不可用");
+    await cache.prune(new Set());
+  }
+  if (!verify && !job.retry && !b.uncertain) api.useCache(cache);
+  const chunks = incremental(api, cache, job, job.stats, verify);
+
   if (sameRepo) {
     b.visibility = info.visibility;
     if (info.visibility === "私有") {
@@ -289,7 +304,7 @@ async function operation(
       throw Error("仓库已公开，自动同步暂停。请手动同步确认是否公开学习记录。");
     if (
       !(await ask(
-        "这是公共仓库。任何人都可以查看 progress.json 中的答题历史、考试成绩和学习进度。访问令牌不会写入该文件。是否继续？",
+        "这是公共仓库。任何人都可以查看 progress.json 和分片中的答题历史、考试成绩和学习进度。访问令牌不会写入该文件。是否继续？",
         mode === "绑定" ? "继续绑定" : "允许公开同步",
         true,
       ))
@@ -309,7 +324,7 @@ async function operation(
     if (form.branch && !info.branches.includes(form.branch))
       status.value += "。原分支不存在，请确认新选择";
     if (info.branch) {
-      const progress = await api.read(info.branch);
+      const progress = await chunks.read(info.branch);
       signal.throwIfAborted();
       status.value += progress
         ? "，进度文件校验通过"
@@ -328,7 +343,29 @@ async function operation(
       : "还没有历史版本";
     return;
   }
-  const current = await api.read(refId);
+  const current = await chunks.read(refId);
+  if (
+    current?.index &&
+    mode !== "恢复" &&
+    b.v2 &&
+    current.index.version < b.v2 &&
+    sameRepo &&
+    mode === "智能" &&
+    b.sha !== current.sha
+  )
+    throw Error("远端索引版本回退，请先检查远端，再手动选择合并或恢复");
+  if (current && !current.index && b.v2 && sameRepo && mode === "智能")
+    throw Error("增量索引已被旧版文件替换，请先核对远端再手动合并");
+  if (["校验", "重建缓存"].includes(mode)) {
+    signal.throwIfAborted();
+    status.value = current
+      ? (mode === "校验" ? "远端校验通过" : "已重建进度缓存") +
+        " · " +
+        current.data.sessions.length +
+        " 个任务"
+      : "远端没有进度文件";
+    return;
+  }
   signal.throwIfAborted();
   if (mode === "恢复") {
     if (
@@ -373,6 +410,7 @@ async function operation(
     if (changed) {
       Object.assign(b, {
         files: fileDefaults(),
+        v2: 0,
         last: 0,
         checked: 0,
         sha: "",
@@ -425,30 +463,47 @@ async function operation(
   }
   signal.throwIfAborted();
   report("合并学习记录");
+  checkpoint();
   const local = plain(data.value);
   const cloud = current?.data || empty();
   const result = plan(local, current, smart ? b.sha : "");
   const files = { ...b.files };
+  const large =
+    !current?.index &&
+    files.storage !== "single" &&
+    (files.storage === "v2" ||
+      bytes(serializeProgress(result.next)) >= threshold);
+  const useV2 = !!current?.index || large;
+  const migrate = !!(useV2 && current && !current.index);
   const formatOnly = !!(
     smart &&
     !result.upload &&
     current &&
     current.compact !== files.compact &&
-    (!files.compact || refreshFiles)
+    ((!current.index && !files.compact) || refreshFiles)
   );
   const upload = smart
-    ? result.upload || formatOnly || (!current && refreshFiles === true)
-    : mode === "推送";
+    ? result.upload ||
+      migrate ||
+      formatOnly ||
+      (!current && refreshFiles === true)
+    : mode === "推送" &&
+      (!current ||
+        overwrite ||
+        result.upload ||
+        migrate ||
+        current.compact !== files.compact);
   const download = smart
     ? result.download
     : mode === "拉取" || (!overwrite && result.download);
-  const target = formatOnly
-    ? current.data
-    : overwrite
-      ? upload
-        ? local
-        : cloud
-      : result.next;
+  const target =
+    formatOnly || (smart && migrate && !result.upload)
+      ? current.data
+      : overwrite
+        ? upload
+          ? local
+          : cloud
+        : result.next;
   let sha = current?.sha || "";
   // Persist the validated union even if a subsequent push is refused or offline.
   if (smart && download) {
@@ -457,10 +512,17 @@ async function operation(
     signal.throwIfAborted();
   }
   if (upload) {
-    sha = await api.write(target, current?.sha, files.compact, formatOnly);
+    const published = useV2
+      ? await chunks.write(target, current, files)
+      : {
+          sha: await api.write(target, current?.sha, files.compact, formatOnly),
+          data: target,
+          compact: files.compact,
+        };
+    sha = published.sha;
     signal.throwIfAborted();
     job.writing = false;
-    remote.value = { sha, data: target, compact: files.compact };
+    remote.value = published;
   }
   if (!smart && download) {
     report("保存本地进度");
@@ -470,15 +532,18 @@ async function operation(
   signal.throwIfAborted();
   b.uncertain = false;
   b.sha = sha;
+  b.v2 = remote.value?.index?.version || 0;
   b.last = b.checked = Date.now();
   b.dirty = fingerprint(data.value) !== fingerprint(upload ? target : cloud);
-  const action = formatOnly
-    ? "文件排版更新"
-    : smart
-      ? upload && !result.upload
-        ? "创建进度文件"
-        : result.action
-      : mode;
+  const action = migrate
+    ? "升级增量进度"
+    : formatOnly
+      ? "文件排版更新"
+      : smart
+        ? upload && !result.upload
+          ? "创建进度文件"
+          : result.action
+        : mode;
   status.value =
     action === "已同步"
       ? "已同步，无需更新"
@@ -521,6 +586,7 @@ export async function run(mode = "智能", options = {}) {
   const controller = new AbortController();
   const job = {
     controller,
+    stats: metrics(),
     signal: controller.signal,
     reason: options.reason,
     started: Date.now(),
@@ -538,7 +604,19 @@ export async function run(mode = "智能", options = {}) {
   const { reason } = options;
   let delay;
   try {
-    const execute = () => operation(mode, options, job);
+    const execute = async () => {
+      for (let retry = 0; ; retry++) {
+        try {
+          job.retry = retry;
+          return await operation(mode, options, job);
+        } catch (e) {
+          if (mode !== "智能" || ![409, 422].includes(e.status) || retry >= 2)
+            throw e;
+          job.signal.throwIfAborted();
+          job.report("远端有新提交，重新合并");
+        }
+      }
+    };
     const result = navigator.locks
       ? await navigator.locks.request(
           "maogai-sync:" + platform.value,
@@ -625,6 +703,7 @@ export async function run(mode = "智能", options = {}) {
     if (!reason || !transient) notify(status.value);
   } finally {
     if (currentTask === job) {
+      transfer.value = { ...job.stats, ms: Date.now() - job.started };
       currentTask = null;
       busy.value = false;
       const queued = pending;

@@ -116,7 +116,7 @@ export function renderBoard(data, files, share = true) {
     "",
     "## 文件说明",
     "",
-    "- `progress.json` 保存明文学习记录，供多设备同步和历史恢复使用。",
+    "- `progress.json` 保存明文进度或 V2 索引。使用 V2 时请一并保留 `maogai/` 下的分片和备份。",
     "- `README.md` 由毛概刷题自动生成，同步时会覆盖整个文件。",
     "",
   );

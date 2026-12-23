@@ -201,3 +201,15 @@ export const examScore = (s) =>
       v + (x.pick === byId[x.id].a ? s.points[types.indexOf(byId[x.id].k)] : 0),
     0,
   );
+
+// Only unpublished revisions from this page can be coalesced. An export or sync
+// snapshot may become the parent of edits from a different device.
+let unpublished = new WeakMap();
+export function checkpoint() {
+  unpublished = new WeakMap();
+}
+export function revise(s) {
+  if (unpublished.get(s) !== s.rev) s.parents.push(s.rev);
+  s.rev = uid();
+  unpublished.set(s, s.rev);
+}

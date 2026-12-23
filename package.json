@@ -18,6 +18,7 @@
     "dev": "vite",
     "build": "vite build",
     "test": "node --test tests/core.test.js",
+    "incremental": "node tests/incremental.js",
     "browser": "node tests/browser.js",
     "preview": "vite preview --host 127.0.0.1"
   }

@@ -1,3 +1,4 @@
+import { bytes, digest } from "./chunks.js";
 import { validate, serializeProgress } from "../core.js";
 export const names = { gitee: "Gitee", github: "GitHub" };
 export function detect(input) {
@@ -47,6 +48,8 @@ export function client(platform, input, token, branch = "", task = {}) {
     "/repos/" +
     repo;
 
+  let head, cache, root;
+  const stats = task.stats;
   async function request(
     suffix = "",
     method = "GET",
@@ -75,6 +78,10 @@ export function client(platform, input, token, branch = "", task = {}) {
           : 15000,
     );
     task.report?.(step, method);
+    if (stats) {
+      stats.requests++;
+      if (body) stats.sent += bytes(JSON.stringify(body));
+    }
     const res = await fetch(base + suffix, {
       method,
       redirect: "error",
@@ -108,7 +115,9 @@ export function client(platform, input, token, branch = "", task = {}) {
         ),
         { status: res.status },
       );
-    const response = raw ? await res.text() : await res.json();
+    const text = await res.text();
+    if (stats) stats.received += bytes(text);
+    const response = raw ? text : JSON.parse(text);
     task.signal?.throwIfAborted();
     return response;
   }
@@ -162,7 +171,11 @@ export function client(platform, input, token, branch = "", task = {}) {
     // Only enumerate all branches during discovery, not on each scheduled sync.
     if (!discover && branch) {
       try {
-        await request("/branches/" + encodeURIComponent(branch));
+        const branchInfo = await request(
+          "/branches/" + encodeURIComponent(branch),
+        );
+        if (/^[a-f0-9]{40,64}$/i.test(branchInfo?.commit?.sha))
+          head = branchInfo.commit.sha;
         return { ...result, branch };
       } catch (e) {
         if (![404, 409].includes(e.status)) throw e;
@@ -193,6 +206,7 @@ export function client(platform, input, token, branch = "", task = {}) {
       throw e;
     }
     if (Array.isArray(f)) {
+      if (file.startsWith("maogai/") && !f.length) return null;
       if (f.length || !gitee)
         throw Error(file + " 返回目录列表，请检查同名目录");
       if (ref !== branch) throw Error("所选历史版本中没有进度文件");
@@ -243,6 +257,43 @@ export function client(platform, input, token, branch = "", task = {}) {
     else throw Error("远端文件内容缺失");
     return { sha: f.sha, text };
   }
+  async function cached(file, ref) {
+    if (ref || !head || !cache) return readFile(file, ref || branch);
+    let old = await cache.get(file);
+    if (old && (!old.file?.text || old.sum !== (await digest(old.file.text))))
+      old = null;
+    if (old?.head === head) {
+      if (stats) stats.hits++;
+      return old.file;
+    }
+    if (old?.file?.sha) {
+      try {
+        root ??= await request("/contents?ref=" + encodeURIComponent(branch));
+        if (
+          Array.isArray(root) &&
+          root.some(
+            (e) =>
+              e.name === file && e.type === "file" && e.sha === old.file.sha,
+          )
+        ) {
+          await cache.put(file, { ...old, head });
+          if (stats) stats.hits++;
+          return old.file;
+        }
+      } catch (e) {
+        task.signal?.throwIfAborted();
+        if (![404, 422].includes(e.status)) throw e;
+      }
+    }
+    const result = await readFile(file, branch);
+    if (result)
+      await cache.put(file, {
+        head,
+        file: result,
+        sum: await digest(result.text),
+      });
+    return result;
+  }
   async function read(ref = branch) {
     const f = await readFile("progress.json", ref);
     if (!f) return null;
@@ -266,6 +317,11 @@ export function client(platform, input, token, branch = "", task = {}) {
       file,
     );
     if (!result.content?.sha) throw Error("未收到文件版本号，请重新检查远端");
+    if (cache && head && (file === "progress.json" || file === "README.md"))
+      await cache.put(file, {
+        file: { sha: result.content.sha, text },
+        sum: await digest(text),
+      });
     return result.content.sha;
   }
   function write(data, sha, compact = false, formatOnly = false) {
@@ -276,7 +332,33 @@ export function client(platform, input, token, branch = "", task = {}) {
       formatOnly ? "调整毛概学习进度文件排版" : "更新毛概学习进度",
     );
   }
-  const readBoard = () => readFile("README.md", branch);
+  const readBoard = () => cached("README.md");
+  const readProgress = (ref) => cached("progress.json", ref);
+  const readPart = (file, ref) => readFile(file, ref || branch);
+  async function createPart(file, text) {
+    // Create only. A retry after interruption may find the same immutable file.
+    try {
+      await writeFile(file, text, undefined, "保存毛概学习分片");
+    } catch (e) {
+      if (![400, 409, 422].includes(e.status)) throw e;
+      const found = await readPart(file);
+      if (!found || found.text !== text) throw e;
+    }
+  }
+  async function writeIndex(text, sha) {
+    // Recheck immediately before committing the manifest, then use the API's SHA precondition.
+    const listing = await request(
+      "/contents?ref=" + encodeURIComponent(branch),
+    );
+    if (!Array.isArray(listing)) throw Error("无法核实索引版本，已停止写入");
+    const entry = listing.find((x) => x.name === "progress.json");
+    if ((entry && !entry.sha) || entry?.sha !== sha)
+      throw Object.assign(Error("远端索引已变化"), { status: 409 });
+    return writeFile("progress.json", text, sha, "更新毛概增量进度索引");
+  }
+  const useCache = (value) => {
+    cache = value;
+  };
   const writeBoard = (text, sha) =>
     writeFile("README.md", text, sha, "更新毛概学习看板");
   async function history() {
@@ -289,5 +371,17 @@ export function client(platform, input, token, branch = "", task = {}) {
       date: v.commit?.author?.date || v.commit?.committer?.date,
     }));
   }
-  return { check, read, write, history, readBoard, writeBoard };
+  return {
+    check,
+    read,
+    write,
+    history,
+    readBoard,
+    writeBoard,
+    readProgress,
+    readPart,
+    createPart,
+    writeIndex,
+    useCache,
+  };
 }

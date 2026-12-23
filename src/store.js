@@ -4,7 +4,14 @@ import { fingerprint, migrate } from "./sync/plan.js";
 import { ref, watch, computed } from "vue";
 import { protect, unprotect } from "./vault.js";
 import { openDB } from "idb";
-import { empty, records, validate, merge, serializeProgress } from "./core";
+import {
+  empty,
+  records,
+  validate,
+  merge,
+  serializeProgress,
+  checkpoint,
+} from "./core";
 const db = openDB("MaoGai-QUIZ-2023", 1, {
   upgrade(d) {
     d.createObjectStore("kv");
@@ -100,6 +107,7 @@ function snapshot() {
     safe.providers[p] = {
       publicApproved: providers[p].publicApproved === true,
       files: providers[p].files,
+      v2: providers[p].v2 || 0,
       uncertain,
       log,
       sha,
@@ -224,6 +232,7 @@ export async function load() {
 }
 export const pinned = ref(null);
 export async function replace(incoming, join, signal) {
+  checkpoint();
   const d = await db;
   const before = plain(data.value);
   validate(incoming);
@@ -260,6 +269,7 @@ export async function undo() {
     await replace(prev, false);
 }
 export function download() {
+  checkpoint();
   const a = document.createElement("a");
   a.href = URL.createObjectURL(
     new Blob([serializeProgress(data.value)], { type: "application/json" }),
