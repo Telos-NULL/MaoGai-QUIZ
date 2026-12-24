@@ -1,3 +1,4 @@
+import { SITE_URL, SOURCE_URL } from "../config.js";
 import { bank, chapters, records, examScore, byId } from "../core.js";
 import {
   coverage,
@@ -14,7 +15,7 @@ export function renderBoard(data, files, share = true, context = {}) {
   const lines = [
     "# 毛概刷题 · 学习档案",
     "",
-    "[进入刷题网页](https://zzzccchhh.github.io/MaoGai-QUIZ/) · [项目源码](https://github.com/zzzccchhh/MaoGai-QUIZ)",
+    `[进入刷题网页](${SITE_URL}) · [项目源码](${SOURCE_URL})`,
   ];
   if (files.overview) {
     const stats = learningStats(rows, share);

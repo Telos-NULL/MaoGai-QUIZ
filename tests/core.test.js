@@ -164,6 +164,18 @@ test("拒绝 Classic 令牌及错误平台，禁止路径越界", () => {
 });
 
 import { repoUrl } from "../src/sync/platform.js";
+test("新旧 GitHub 源码仓库均不能用作进度仓库", () => {
+  for (const owner of ["Telos-NULL", "zzzccchhh"]) {
+    assert.throws(
+      () => repoUrl("github", `https://github.com/${owner}/maogai-quiz.git`),
+      /不能绑定网页源码仓库/,
+    );
+  }
+  assert.equal(
+    repoUrl("github", "Telos-NULL/MaoGai-Data"),
+    "https://github.com/Telos-NULL/MaoGai-Data",
+  );
+});
 test("仓库地址规范化、无分支时引导初始化、分页及非默认分支写入", async () => {
   assert.equal(
     repoUrl("github", " user/notes.git "),
@@ -521,6 +533,12 @@ test("学习看板统计真实进度、分数和重复题，不输出任务名�
 test("看板为完整 Markdown，预览与文件一致且无旧版区域标记", () => {
   const md = renderBoard(empty(), fileDefaults());
   assert.ok(md.startsWith("# 毛概刷题 · 学习档案\n"));
+  assert.ok(
+    md.includes("[进入刷题网页](https://telos-null.github.io/MaoGai-QUIZ/)"),
+  );
+  assert.ok(
+    md.includes("[项目源码](https://github.com/Telos-NULL/MaoGai-QUIZ)"),
+  );
   assert.doesNotMatch(md, /MAOGAI-QUIZ:|区域外/);
   assert.ok(md.endsWith("\n"));
 });

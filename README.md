@@ -1,3 +1,7 @@
+# [📖 点击进入毛概刷题](https://telos-null.github.io/MaoGai-QUIZ/)
+
+手机和电脑均可直接打开，无需安装。推荐使用 Microsoft Edge，支持通过 GitHub 或 Gitee 同步学习进度。
+
 # MaoGai-QUIZ · 毛概刷题
 
 《毛泽东思想和中国特色社会主义理论体系概论》2023 版网页题库。导论及八章共 960 道题，含 265 道单选、501 道判断和 194 道多选。参考答案按原题库保留，未额外生成解析。
@@ -119,7 +123,7 @@ node tests/updates.js
 npm run preview
 ```
 
-浏览器测试默认使用已安装的 Microsoft Edge，GitHub 和 Gitee 请求使用模拟响应。生产输出在 `dist/`，站点路径为 `/MaoGai-QUIZ/`。GitHub Pages 的发布来源选择 GitHub Actions，推送 main 或在 Actions 手动执行 Pages 工作流。目标地址为 https://zzzccchhh.github.io/MaoGai-QUIZ/ 。
+浏览器测试默认使用已安装的 Microsoft Edge，GitHub 和 Gitee 请求使用模拟响应。生产输出在 `dist/`，站点路径为 `/MaoGai-QUIZ/`。GitHub Pages 的发布来源选择 GitHub Actions，推送 main 或在 Actions 手动执行 Pages 工作流。发布后可访问 [毛概刷题网页版](https://telos-null.github.io/MaoGai-QUIZ/)。
 
 ### 重新生成题库
 

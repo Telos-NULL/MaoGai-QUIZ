@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { SITE_PATH } from "./src/config.js";
 import vue from "@vitejs/plugin-vue";
 import { VitePWA } from "vite-plugin-pwa";
 import { execFileSync } from "node:child_process";
@@ -14,7 +15,7 @@ function revision() {
 }
 export default defineConfig({
   define: { __REVISION__: JSON.stringify(revision()) },
-  base: "/MaoGai-QUIZ/",
+  base: SITE_PATH,
   plugins: [
     vue(),
     VitePWA({

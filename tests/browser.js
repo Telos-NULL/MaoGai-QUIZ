@@ -665,11 +665,11 @@ try {
   await hit("复制链接");
   await expect(embedded.getByRole("alert")).toContainText("链接已复制");
   expect(await embedded.evaluate(() => window.copied)).toBe(
-    "https://zzzccchhh.github.io/MaoGai-QUIZ/",
+    "https://telos-null.github.io/MaoGai-QUIZ/",
   );
   await hit("复制链接");
   await expect(embedded.locator(".edge-notice input")).toHaveValue(
-    "https://zzzccchhh.github.io/MaoGai-QUIZ/",
+    "https://telos-null.github.io/MaoGai-QUIZ/",
   );
   expect(
     await embedded.evaluate(() => document.documentElement.scrollWidth),

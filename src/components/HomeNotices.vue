@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from "vue";
+import { SITE_URL as url } from "../config.js";
 import { CircleAlert, Info, X } from "@lucide/vue";
 import { prefs, notify } from "../store.js";
 import { config, platform, busy, unlocked, state } from "../sync/engine.js";
@@ -39,7 +40,6 @@ const warning = computed(() => {
   return null;
 });
 
-const url = "https://zzzccchhh.github.io/MaoGai-QUIZ/";
 const dismissal = "maogai.edgeTipDismissed";
 const ua = navigator.userAgent;
 const showEdge = ref(

@@ -1,3 +1,4 @@
+import { GITHUB_OWNER, REPO_NAME } from "../config.js";
 import { transport } from "./transport.js";
 import { bytes, digest } from "./chunks.js";
 import { validate, serializeProgress } from "../core.js";
@@ -23,7 +24,13 @@ export function repoPath(platform, input) {
     throw Error(
       "请粘贴仓库首页的完整 HTTPS 地址，不要包含分支、文件路径或令牌",
     );
-  if (/^zzzccchhh\/maogai-quiz$/i.test(repo))
+  // GitHub may redirect the previous owner's repository URL.
+  if (
+    platform === "github" &&
+    [GITHUB_OWNER, "zzzccchhh"].some(
+      (owner) => repo.toLowerCase() === `${owner}/${REPO_NAME}`.toLowerCase(),
+    )
+  )
     throw Error("请使用独立的数据仓库，不能绑定网页源码仓库");
   return repo;
 }
