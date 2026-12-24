@@ -2,6 +2,7 @@
 import { triggerRef, nextTick } from "vue";
 import SelectMenu from "./components/SelectMenu.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
+import HomeNotices from "./components/HomeNotices.vue";
 import {
   ask,
   question,
@@ -1160,6 +1161,10 @@ const recent = computed(() =>
       :style="{ '--size': prefs.font + 'px' }"
     >
       <template v-if="page === '首页'">
+        <HomeNotices
+          :restoring="!syncPanel || syncPanel.working"
+          @configure="go('同步')"
+        />
         <div class="home-top">
           <div class="hero">
             <div class="eyebrow">毛概 · 2023 版　/　9 个章节</div>

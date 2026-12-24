@@ -179,7 +179,7 @@ async function select(p) {
   reset();
   await resume();
 }
-defineExpose({ select });
+defineExpose({ select, working });
 async function address(e) {
   const value = e.target.value,
     p = detect(value);

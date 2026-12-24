@@ -187,6 +187,9 @@ try {
   await click("绑定并保存");
   await see("推送完成");
   await expect.poll(() => boardWrites).toBe(1);
+  await click("首页");
+  await expect(p.locator(".backup-notice")).toHaveCount(0);
+  await click("同步配置");
   const decoded = () => Buffer.from(file.content, "base64").toString();
   expect(decoded()).toContain('\n  "schema"');
   const beforeFormat = JSON.parse(decoded());
@@ -321,6 +324,9 @@ try {
     });
   });
   await p.locator(".providers button").filter({ hasText: "Gitee" }).click();
+  await click("首页");
+  await expect(p.locator(".backup-notice")).toContainText("已绑定的 GitHub");
+  await click("选择平台");
   const auth = p.locator("input[type=password]").first();
   await expect(auth).toHaveValue("");
   await p
@@ -542,6 +548,7 @@ try {
   await click("保存安全设置");
   await see("凭据保存方式已更新");
   await p.reload();
+  await expect(p.locator(".backup-notice")).toContainText("请解锁");
   await click("智能同步");
   await p.getByPlaceholder("输入原本的本地密码").fill("wrong");
   await click("解锁并检查");
@@ -632,6 +639,50 @@ try {
   await p.reload();
   await see("学习进度");
   expect(errors).toHaveLength(0);
+  const embedded = await browser.newPage({
+    viewport: { width: 320, height: 680 },
+    userAgent: "Mozilla/5.0 MicroMessenger/8.0",
+    colorScheme: "dark",
+  });
+  embedded.setDefaultTimeout(4000);
+  await embedded.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value) => {
+          if (window.copied) throw Error("blocked");
+          window.copied = value;
+        },
+      },
+    });
+  });
+  await embedded.goto("http://127.0.0.1:4188/MaoGai-QUIZ/");
+  const hit = (name) =>
+    embedded.getByRole("button", { name, exact: true }).click();
+  await hit("跳过");
+  await expect(embedded.locator(".backup-notice")).toContainText(
+    "远程仓库未绑定",
+  );
+  await hit("复制链接");
+  await expect(embedded.getByRole("alert")).toContainText("链接已复制");
+  expect(await embedded.evaluate(() => window.copied)).toBe(
+    "https://zzzccchhh.github.io/MaoGai-QUIZ/",
+  );
+  await hit("复制链接");
+  await expect(embedded.locator(".edge-notice input")).toHaveValue(
+    "https://zzzccchhh.github.io/MaoGai-QUIZ/",
+  );
+  expect(
+    await embedded.evaluate(() => document.documentElement.scrollWidth),
+  ).toBe(320);
+  await hit("关闭 Edge 推荐");
+  await embedded.reload();
+  await hit("立即绑定");
+  await expect(embedded.locator(".home-notice")).toHaveCount(0);
+  await expect(embedded.locator(".sync-settings")).toBeVisible();
+  await hit("首页");
+  await expect(embedded.locator(".edge-notice")).toHaveCount(0);
+  await expect(embedded.locator(".backup-notice")).toBeVisible();
+  await embedded.close();
   const phone = await browser.newPage({
     viewport: { width: 360, height: 740 },
     isMobile: true,
@@ -783,6 +834,7 @@ try {
   const press = (name) =>
     study.getByRole("button", { name, exact: true }).first().click();
   await press("跳过");
+  await expect(study.locator(".edge-notice")).toHaveCount(0);
   await expect(study.locator(".more-study")).not.toHaveAttribute("open", "");
   await press("同步配置");
   await expect(study.getByText("云端进度同步", { exact: true })).toBeVisible();
